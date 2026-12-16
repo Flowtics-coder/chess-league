@@ -1,8 +1,8 @@
 export const translations = {
   vi: {
     // App & Navigation
-    appName: 'Chess League',
-    appTagline: 'Quản Lý Giải Đấu Cờ Vua Nội Bộ',
+    appName: 'TCTKY Chess League',
+    appTagline: 'Quản lý giải đấu cờ vua',
     navCurrent: 'Giải hiện tại',
     navPlayers: 'Kho kỳ thủ',
     navChampions: 'Wall of Champions',
@@ -371,8 +371,8 @@ export const translations = {
 
   en: {
     // App & Navigation
-    appName: 'Chess League',
-    appTagline: 'Internal Chess Tournament Manager',
+    appName: 'TCTKY Chess League',
+    appTagline: 'Chess Tournament Manager',
     navCurrent: 'Current Season',
     navPlayers: 'Player Pool',
     navChampions: 'Wall of Champions',
