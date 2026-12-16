@@ -237,8 +237,8 @@ export default function ChessClockView() {
         }`}
       >
         {/* Top Row: Editable Player Name + Color indicator */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <span
               className={`w-5 h-5 rounded-md border shrink-0 ${
                 side === 1
@@ -251,7 +251,7 @@ export default function ChessClockView() {
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => setPlayerName(e.target.value)}
               placeholder={defaultLabel}
-              className="bg-transparent font-extrabold text-base sm:text-lg text-slate-900 dark:text-white focus:outline-none border-b border-transparent focus:border-amber-500 w-44 sm:w-56"
+              className="bg-transparent font-extrabold text-base sm:text-lg text-slate-900 dark:text-white focus:outline-none border-b border-transparent focus:border-amber-500 min-w-0 w-full max-w-[14rem]"
             />
           </div>
           <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold whitespace-nowrap shrink-0 bg-slate-100 dark:bg-[#0B0E14] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#242C3D]">

@@ -18,7 +18,6 @@ import PgnViewerModal from './components/pgn/PgnViewerModal';
 
 function AppShell() {
   const [activeTab, setActiveTab] = useState('current');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profilePlayerId, setProfilePlayerId] = useState(null);
   const [pgnGame, setPgnGame] = useState(null);
@@ -36,8 +35,6 @@ function AppShell() {
         <Sidebar
           activeTab={activeTab}
           onChangeTab={setActiveTab}
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
         />

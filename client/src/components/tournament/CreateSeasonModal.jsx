@@ -309,13 +309,13 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
               </span>
             </div>
 
-            {/* Column Headers for Match Series Stages */}
-            <div className="grid grid-cols-12 gap-2 px-2.5 pt-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <div className="col-span-4 sm:col-span-3">{t('stageName')}</div>
-              <div className="col-span-3">{t('stageCategory')}</div>
-              <div className="col-span-2 sm:col-span-3">{t('stageTimeControl')}</div>
-              <div className="col-span-2 text-center">{t('stageGamesCount')}</div>
-              <div className="col-span-1" />
+            {/* Column Headers for Match Series Stages (Desktop/Tablet) */}
+            <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-2.5 pt-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <div className="sm:col-span-3">{t('stageName')}</div>
+              <div className="sm:col-span-3">{t('stageCategory')}</div>
+              <div className="sm:col-span-3">{t('stageTimeControl')}</div>
+              <div className="sm:col-span-2 text-center">{t('stageGamesCount')}</div>
+              <div className="sm:col-span-1" />
             </div>
 
             {/* Stages rows */}
@@ -323,9 +323,12 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
               {stages.map((st, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-12 gap-2 items-center bg-white dark:bg-[#151A23] p-2.5 rounded-xl border border-slate-200 dark:border-[#242C3D]"
+                  className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 sm:gap-2 items-end sm:items-center bg-white dark:bg-[#151A23] p-3 sm:p-2.5 rounded-xl border border-slate-200 dark:border-[#242C3D]"
                 >
-                  <div className="col-span-4 sm:col-span-3">
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="sm:hidden block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                      {t('stageName')}
+                    </label>
                     <input
                       required
                       value={st.stageName}
@@ -334,7 +337,10 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
                       className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-[#242C3D] placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
                   </div>
-                  <div className="col-span-3">
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="sm:hidden block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                      {t('stageCategory')}
+                    </label>
                     <select
                       required
                       value={st.category}
@@ -365,7 +371,10 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
                       </option>
                     </select>
                   </div>
-                  <div className="col-span-2 sm:col-span-3">
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="sm:hidden block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                      {t('stageTimeControl')}
+                    </label>
                     <input
                       required
                       value={st.timeControl}
@@ -374,21 +383,34 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
                       className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-[#242C3D] placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
                   </div>
-                  <div className="col-span-2">
-                    <input
-                      required
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={st.gamesCount}
-                      onChange={(e) =>
-                        updateStage(idx, 'gamesCount', e.target.value === '' ? '' : e.target.value)
-                      }
-                      placeholder={t('stageGamesPlaceholder')}
-                      className="w-full px-2 py-1.5 rounded-lg text-xs font-mono text-center bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-[#242C3D] placeholder:text-slate-400 dark:placeholder:text-slate-500"
-                    />
+                  <div className="col-span-1 sm:col-span-2 flex items-end gap-2">
+                    <div className="flex-1">
+                      <label className="sm:hidden block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                        {t('stageGamesCount')}
+                      </label>
+                      <input
+                        required
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={st.gamesCount}
+                        onChange={(e) =>
+                          updateStage(idx, 'gamesCount', e.target.value === '' ? '' : e.target.value)
+                        }
+                        placeholder={t('stageGamesPlaceholder')}
+                        className="w-full px-2 py-1.5 rounded-lg text-xs font-mono text-center bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-[#242C3D] placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeStage(idx)}
+                      disabled={stages.length <= 1}
+                      className="sm:hidden p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 disabled:opacity-30 transition shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
-                  <div className="col-span-1 flex justify-end">
+                  <div className="hidden sm:flex sm:col-span-1 justify-end">
                     <button
                       type="button"
                       onClick={() => removeStage(idx)}
@@ -429,14 +451,14 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
                   {t('selectedCount', { count: selectedIds.length })}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 sm:flex-initial">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     value={playerSearch}
                     onChange={(e) => setPlayerSearch(e.target.value)}
                     placeholder={t('search')}
-                    className="pl-8 pr-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-[#242C3D]"
+                    className="w-full sm:w-44 pl-8 pr-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-[#242C3D]"
                   />
                 </div>
                 <button
