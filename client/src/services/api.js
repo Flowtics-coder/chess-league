@@ -1,4 +1,13 @@
-const API_BASE = '/api';
+function resolveApiBase(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '/api';
+  const withoutTrailing = trimmed.replace(/\/+$/, '');
+  if (!withoutTrailing) return '/api';
+  if (/\/api$/i.test(withoutTrailing)) return withoutTrailing;
+  return `${withoutTrailing}/api`;
+}
+
+const API_BASE = resolveApiBase(import.meta.env.VITE_API_URL);
 
 let currentAdminPin = '';
 
@@ -16,7 +25,10 @@ async function request(path, options = {}) {
     headers['x-admin-pin'] = currentAdminPin;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const normalizedPath =
+    `/${String(path || '').replace(/^\/+/, '')}`.replace(/^\/api(?=\/|$)/i, '') || '/';
+
+  const response = await fetch(`${API_BASE}${normalizedPath}`, {
     ...options,
     headers,
   });

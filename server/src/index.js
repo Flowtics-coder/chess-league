@@ -13,8 +13,40 @@ const bulletinRoutes = require('./routes/bulletin');
 
 const app = express();
 
-app.use(cors());
+const configuredOrigins = String(process.env.CLIENT_URL || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const allowedOrigins = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  ...configuredOrigins,
+]);
+
+const VERCEL_ORIGIN_REGEX = /^https:\/\/[a-z0-9-]+\.vercel\.app$/i;
+
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/+$/, '');
+    if (allowedOrigins.has(normalized) || VERCEL_ORIGIN_REGEX.test(normalized)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS policy blocked origin: ${origin}`));
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-pin'],
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '5mb' }));
+
+app.get('/', (req, res) => {
+  res.json({ status: 'ok', service: 'chess-league-api', health: '/api/health' });
+});
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'chess-league-api', timestamp: new Date().toISOString() });
