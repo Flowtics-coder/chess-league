@@ -149,6 +149,15 @@ export const translations = {
     pgnSaved: 'Đã cập nhật ván đấu và tự động tính lại Elo nội bộ!',
     scheduleSaved: 'Đã cập nhật thời gian thi đấu!',
     tiebreakAdded: 'Đã thêm ván Tie-break!',
+    clearSubGameTooltip: 'Xóa kết quả & PGN ván này',
+    resetMatchHistory: 'Xóa lịch sử trận đấu',
+    resetMatchHistoryConfirm: 'Xóa toàn bộ kết quả, PGN và ván Tie-break của cặp {{a}} vs {{b}} (đưa tỷ số về 0 - 0) và tự động tính lại Elo nội bộ?',
+    matchHistoryResetSuccess: 'Đã xóa lịch sử trận đấu và tính lại Elo nội bộ!',
+    deleteMatchBtn: 'Xóa trận đấu',
+    deleteMatchConfirm: 'Xóa vĩnh viễn cặp đấu {{a}} vs {{b}} cùng toàn bộ ván con khỏi mùa giải này và tính lại Elo nội bộ?',
+    matchDeletedSuccess: 'Đã xóa trận đấu và tính lại Elo nội bộ!',
+    deleteSeasonBtn: 'Xóa giải đấu',
+    deleteOngoingSeasonConfirm: 'Xóa vĩnh viễn giải đấu đang diễn ra "{{name}}" cùng toàn bộ các trận đấu và tính lại Elo nội bộ?',
 
     // Chess.com Game Importer
     importModalTitle: 'Lấy ván đấu từ Chess.com API',
@@ -519,6 +528,15 @@ export const translations = {
     pgnSaved: 'Sub-game updated and Internal Elos recalculated!',
     scheduleSaved: 'Match schedule updated!',
     tiebreakAdded: 'Tie-break game added!',
+    clearSubGameTooltip: 'Clear result & PGN for this game',
+    resetMatchHistory: 'Reset Match History',
+    resetMatchHistoryConfirm: 'Clear all game results, PGNs, and tie-breaks for {{a}} vs {{b}} (resetting score to 0 - 0) and recalculate Internal Elos?',
+    matchHistoryResetSuccess: 'Match history cleared and Internal Elos recalculated!',
+    deleteMatchBtn: 'Delete Match',
+    deleteMatchConfirm: 'Permanently delete the match {{a}} vs {{b}} and all its sub-games from this season, and recalculate Internal Elos?',
+    matchDeletedSuccess: 'Match deleted and Internal Elos recalculated!',
+    deleteSeasonBtn: 'Delete Season',
+    deleteOngoingSeasonConfirm: 'Permanently delete ongoing season "{{name}}" along with all its matches and recalculate Internal Elos?',
 
     // Chess.com Game Importer
     importModalTitle: 'Import Game from Chess.com API',

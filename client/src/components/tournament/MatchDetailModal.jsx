@@ -10,6 +10,7 @@ import {
   AlertCircle,
   Save,
   Lock,
+  RotateCcw,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAdmin } from '../../context/AdminContext';
@@ -23,6 +24,7 @@ import {
 } from '../../utils/formatters';
 import Avatar from '../common/Avatar';
 import { StatusBadge, TimeControlBadge, TitleBadge } from '../common/Badge';
+import ConfirmModal from '../common/ConfirmModal';
 import ChessComImportModal from './ChessComImportModal';
 
 export default function MatchDetailModal({
@@ -50,12 +52,15 @@ export default function MatchDetailModal({
   const [tbCount, setTbCount] = useState(1);
   const [tbWhiteId, setTbWhiteId] = useState('');
   const [addingTb, setAddingTb] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // 'reset' | 'delete' | null
+  const [processingMatchAction, setProcessingMatchAction] = useState(false);
 
   useEffect(() => {
     if (match) {
       setScheduleInput(toDatetimeLocalValue(match.scheduledAt));
       setEditingPgnId(null);
       setShowTbForm(false);
+      setConfirmAction(null);
       setTbWhiteId(match.playerA?._id || '');
     }
   }, [match?._id, match?.scheduledAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,7 +68,7 @@ export default function MatchDetailModal({
   if (!match || !tournament) return null;
 
   const isKnockout = tournament.format === 'knockout';
-  const isReadOnlySeason = tournament.status === 'completed';
+  const canEdit = isAdmin;
 
   const handleSaveSchedule = async () => {
     if (!isAdmin) return openPinModal();
@@ -130,6 +135,29 @@ export default function MatchDetailModal({
       showToast(err.message, 'error');
     } finally {
       setSavingSubId(null);
+    }
+  };
+
+  const handleConfirmMatchAction = async () => {
+    if (!confirmAction || !match?._id) return;
+    setProcessingMatchAction(true);
+    try {
+      if (confirmAction === 'reset') {
+        const updatedPayload = await api.resetMatchHistory(match._id);
+        onTournamentUpdated?.(updatedPayload);
+        showToast(t('matchHistoryResetSuccess'), 'success');
+        setConfirmAction(null);
+      } else if (confirmAction === 'delete') {
+        const updatedPayload = await api.deleteMatch(match._id);
+        onTournamentUpdated?.(updatedPayload);
+        showToast(t('matchDeletedSuccess'), 'success');
+        setConfirmAction(null);
+        onClose();
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setProcessingMatchAction(false);
     }
   };
 
@@ -249,7 +277,7 @@ export default function MatchDetailModal({
                 <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
                   <Calendar className="w-4 h-4 text-amber-500" />
                   <span className="font-semibold">{t('scheduledTime')}:</span>
-                  {!isAdmin || isReadOnlySeason ? (
+                  {!canEdit ? (
                     <span className="text-slate-500 dark:text-slate-400">
                       {match.scheduledAt ? formatDateTime(match.scheduledAt, lang) : t('notScheduled')}
                     </span>
@@ -273,7 +301,7 @@ export default function MatchDetailModal({
                   )}
                 </div>
 
-                {!isAdmin && !isReadOnlySeason && (
+                {!canEdit && (
                   <button
                     onClick={openPinModal}
                     className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 hover:underline font-semibold"
@@ -297,7 +325,7 @@ export default function MatchDetailModal({
                     })}
                   </span>
                 </div>
-                {isAdmin && !isReadOnlySeason && (
+                {canEdit && (
                   <button
                     onClick={() => setShowTbForm(true)}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-sm transition shrink-0"
@@ -310,7 +338,7 @@ export default function MatchDetailModal({
             )}
 
             {/* Tie-break Form */}
-            {showTbForm && isAdmin && isKnockout && !isReadOnlySeason && (
+            {showTbForm && canEdit && isKnockout && (
               <form
                 onSubmit={handleAddTiebreak}
                 className="p-4 rounded-2xl bg-fuchsia-500/10 border border-fuchsia-500/35 space-y-3"
@@ -400,7 +428,7 @@ export default function MatchDetailModal({
               <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 {t('subGamesList')} ({(match.subGames || []).length})
               </h3>
-              {isKnockout && isAdmin && !isReadOnlySeason && !match.needsTiebreak && match.status !== 'completed' && (
+              {isKnockout && canEdit && !match.needsTiebreak && match.status !== 'completed' && (
                 <button
                   onClick={() => setShowTbForm((v) => !v)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-500/35 hover:bg-fuchsia-500/25 transition"
@@ -482,7 +510,7 @@ export default function MatchDetailModal({
 
                       {/* Right: Result buttons (Admin) or Badge (Public) + PGN / Chess.com actions */}
                       <div className="flex flex-wrap items-center gap-2">
-                        {isAdmin && !isReadOnlySeason ? (
+                        {canEdit ? (
                           <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-[#242C3D] bg-white dark:bg-[#151A23] p-0.5">
                             {[
                               { val: '1-0', label: '1-0' },
@@ -523,7 +551,7 @@ export default function MatchDetailModal({
                           </button>
                         )}
 
-                        {isAdmin && !isReadOnlySeason && (
+                        {canEdit && (
                           <>
                             <button
                               onClick={() => {
@@ -549,6 +577,23 @@ export default function MatchDetailModal({
                               <Download className="w-3.5 h-3.5" />
                               <span className="hidden md:inline">{t('fetchChessCom')}</span>
                             </button>
+
+                            {(sg.result || hasPgn) && (
+                              <button
+                                onClick={() =>
+                                  handleUpdateSubGame(sg._id, {
+                                    result: null,
+                                    pgn: '',
+                                    chessComUrl: '',
+                                  })
+                                }
+                                disabled={isBusy}
+                                title={t('clearSubGameTooltip')}
+                                className="p-1.5 rounded-xl text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                            )}
 
                             {sg.isTiebreak && (
                               <button
@@ -598,8 +643,57 @@ export default function MatchDetailModal({
               })}
             </div>
           </div>
+
+          {/* Admin Match History Actions Footer (Ongoing & Completed Seasons) */}
+          {canEdit && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 bg-slate-50 dark:bg-[#10141C] border-t border-slate-200 dark:border-[#242C3D]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setConfirmAction('reset')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500 text-amber-700 dark:text-amber-300 hover:text-slate-950 border border-amber-500/35 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t('resetMatchHistory')}</span>
+                </button>
+                <button
+                  onClick={() => setConfirmAction('delete')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-300 hover:text-white border border-rose-500/35 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{t('deleteMatchBtn')}</span>
+                </button>
+              </div>
+              <button
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-[#1B2230] border border-slate-200 dark:border-[#242C3D] hover:bg-slate-100 dark:hover:bg-[#242C3D] transition"
+              >
+                {t('close')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Confirm Reset History / Delete Match Modal */}
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={confirmAction === 'reset' ? t('resetMatchHistory') : t('deleteMatchBtn')}
+        message={
+          confirmAction === 'reset'
+            ? t('resetMatchHistoryConfirm', {
+                a: match.playerA?.name || t('tbdPlayer'),
+                b: match.playerB?.name || t('tbdPlayer'),
+              })
+            : t('deleteMatchConfirm', {
+                a: match.playerA?.name || t('tbdPlayer'),
+                b: match.playerB?.name || t('tbdPlayer'),
+              })
+        }
+        danger={confirmAction === 'delete'}
+        loading={processingMatchAction}
+        onConfirm={handleConfirmMatchAction}
+        onCancel={() => setConfirmAction(null)}
+      />
 
       {/* Chess.com Game Importer Modal */}
       <ChessComImportModal

@@ -225,4 +225,73 @@ router.delete('/:id/tiebreak/:subGameId', requireAdminPin, async (req, res, next
   }
 });
 
+// Reset a match's entire recorded history (clear all results, PGNs, tie-breaks) and recalculate Elos (Admin PIN required)
+router.delete('/:id/history', requireAdminPin, async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+    const tournament = await Tournament.findById(match.tournamentId);
+    if (!tournament) {
+      return res.status(404).json({ error: 'Parent tournament not found' });
+    }
+
+    // Remove added tie-break games and clear all regular sub-games
+    match.subGames = (match.subGames || [])
+      .filter((sg) => !sg.isTiebreak)
+      .map((sg, idx) => {
+        sg.gameNumber = idx + 1;
+        sg.result = null;
+        sg.pgn = '';
+        sg.chessComUrl = '';
+        sg.playedAt = null;
+        sg.whiteEloDelta = 0;
+        sg.blackEloDelta = 0;
+        return sg;
+      });
+
+    match.eloChangeA = 0;
+    match.eloChangeB = 0;
+
+    await reconcileMatchAndBracket(match, tournament);
+    await recalculateAllInternalElos();
+
+    const payload = await buildFullTournamentPayload(tournament._id);
+    res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Permanently delete a match from an ongoing or completed tournament and recalculate Elos (Admin PIN required)
+router.delete('/:id', requireAdminPin, async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+    const tournament = await Tournament.findById(match.tournamentId);
+    if (!tournament) {
+      return res.status(404).json({ error: 'Parent tournament not found' });
+    }
+
+    // If Knockout, clear unplayed downstream slots before deleting match
+    if (tournament.format === 'knockout') {
+      match.subGames.forEach((sg) => {
+        sg.result = null;
+      });
+      await reconcileMatchAndBracket(match, tournament);
+    }
+
+    await Match.deleteOne({ _id: match._id });
+    await recalculateAllInternalElos();
+
+    const payload = await buildFullTournamentPayload(tournament._id);
+    res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

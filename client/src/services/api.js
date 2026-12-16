@@ -114,6 +114,14 @@ export const api = {
     request(`/matches/${matchId}/tiebreak/${subGameId}`, {
       method: 'DELETE',
     }),
+  resetMatchHistory: (matchId) =>
+    request(`/matches/${matchId}/history`, {
+      method: 'DELETE',
+    }),
+  deleteMatch: (matchId) =>
+    request(`/matches/${matchId}`, {
+      method: 'DELETE',
+    }),
 
   // Wall of Champions
   getChampions: () => request('/champions'),

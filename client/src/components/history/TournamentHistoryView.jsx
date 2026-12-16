@@ -290,9 +290,20 @@ export default function TournamentHistoryView({ onOpenPgnViewer, onOpenPlayerPro
                         </p>
                       )}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                      {formatDateOnly(tournament.startDate, lang)} —{' '}
-                      {formatDateOnly(tournament.endDate, lang)}
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                        {formatDateOnly(tournament.startDate, lang)} —{' '}
+                        {formatDateOnly(tournament.endDate, lang)}
+                      </div>
+                      {isAdmin && (
+                        <button
+                          onClick={() => setDeleteTarget(tournament)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-300 hover:text-white border border-rose-500/35 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t('deleteSeasonBtn')}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

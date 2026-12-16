@@ -9,11 +9,13 @@ import {
   CalendarDays,
   GitBranch,
   Lock,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAdmin } from '../../context/AdminContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { FormatBadge, StatusBadge } from '../common/Badge';
+import ConfirmModal from '../common/ConfirmModal';
 import OverviewStats from './OverviewStats';
 import StandingsTable from './StandingsTable';
 import ScheduleView from './ScheduleView';
@@ -38,6 +40,8 @@ export default function CurrentTournamentView({
   const [activeMatchId, setActiveMatchId] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletingSeason, setDeletingSeason] = useState(false);
   const [pairingSwiss, setPairingSwiss] = useState(false);
 
   const loadOngoing = useCallback(async (preferredId = null) => {
@@ -95,6 +99,21 @@ export default function CurrentTournamentView({
       showToast(err.message, 'error');
     } finally {
       setPairingSwiss(false);
+    }
+  };
+
+  const handleDeleteOngoingSeason = async () => {
+    if (!detail?.tournament?._id) return;
+    setDeletingSeason(true);
+    try {
+      await api.deleteTournament(detail.tournament._id);
+      showToast(t('seasonDeletedSuccess'), 'success');
+      setDeleteOpen(false);
+      await loadOngoing();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setDeletingSeason(false);
     }
   };
 
@@ -173,6 +192,16 @@ export default function CurrentTournamentView({
             >
               <Flag className="w-4 h-4" />
               <span>{t('finishSeason')}</span>
+            </button>
+          )}
+
+          {tournament && isAdmin && (
+            <button
+              onClick={() => setDeleteOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-600 text-rose-600 dark:text-rose-300 hover:text-white border border-rose-500/35 transition"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{t('deleteSeasonBtn')}</span>
             </button>
           )}
 
@@ -355,6 +384,16 @@ export default function CurrentTournamentView({
           loadOngoing();
           onNavigateTab?.('history');
         }}
+      />
+
+      {/* Delete Ongoing Season Confirm */}
+      <ConfirmModal
+        open={deleteOpen}
+        title={t('deleteSeasonBtn')}
+        message={t('deleteOngoingSeasonConfirm', { name: tournament?.name })}
+        loading={deletingSeason}
+        onConfirm={handleDeleteOngoingSeason}
+        onCancel={() => setDeleteOpen(false)}
       />
     </div>
   );
