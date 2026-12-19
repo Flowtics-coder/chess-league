@@ -1,8 +1,13 @@
+const crypto = require('crypto');
 const express = require('express');
 const Match = require('../models/Match');
 const Tournament = require('../models/Tournament');
 const { requireAdminPin } = require('../middleware/adminAuth');
-const { reconcileMatchAndBracket } = require('../services/pairingService');
+const {
+  reconcileMatchAndBracket,
+  applyTctkyTimeControlChoice,
+  reconcileTctkyFinal,
+} = require('../services/pairingService');
 const { recalculateAllInternalElos } = require('../services/eloService');
 const { buildFullTournamentPayload } = require('./tournaments');
 
@@ -81,7 +86,21 @@ router.patch('/:id/subgames/:subGameId', requireAdminPin, async (req, res, next)
       return res.status(404).json({ error: 'Sub-game not found' });
     }
 
-    const { result, pgn, chessComUrl, playedAt } = req.body || {};
+    const { result, pgn, chessComUrl, playedAt, selectedTimeControl } = req.body || {};
+
+    if (tournament.format === 'tctky_league' && selectedTimeControl !== undefined) {
+      try {
+        applyTctkyTimeControlChoice(match, subGame, selectedTimeControl);
+      } catch (err) {
+        return res.status(400).json({ error: err.message });
+      }
+    }
+
+    if (subGame.isCancelled && result) {
+      return res.status(400).json({
+        error: 'This sub-game was cancelled due to early termination (> 3 points reached).',
+      });
+    }
 
     if (pgn !== undefined) {
       subGame.pgn = String(pgn || '');
@@ -132,8 +151,12 @@ router.post('/:id/tiebreak', requireAdminPin, async (req, res, next) => {
     if (!tournament) {
       return res.status(404).json({ error: 'Tournament not found' });
     }
-    if (tournament.format !== 'knockout') {
-      return res.status(400).json({ error: 'Tie-break games are only supported for Knockout matches' });
+    const isKnockout = tournament.format === 'knockout';
+    const isTctkyFinal = tournament.format === 'tctky_league' && match.stage === 'final';
+    if (!isKnockout && !isTctkyFinal) {
+      return res.status(400).json({
+        error: 'Tie-break games are only supported for Knockout matches and the TCTKY League Final.',
+      });
     }
     if (!match.playerA || !match.playerB) {
       return res.status(400).json({ error: 'Both players must be set before adding a tie-break game' });
@@ -144,19 +167,31 @@ router.post('/:id/tiebreak', requireAdminPin, async (req, res, next) => {
       timeControl = '3+0',
       category = 'tiebreak',
       whitePlayerId,
+      randomizeColor = false,
       count = 1,
     } = req.body || {};
 
     const aId = toId(match.playerA);
     const bId = toId(match.playerB);
 
+    const existingTiebreaks = (match.subGames || []).filter((sg) => sg.isTiebreak);
     const lastGame = match.subGames[match.subGames.length - 1];
-    let nextWhite =
-      whitePlayerId === aId || whitePlayerId === bId
-        ? whitePlayerId
-        : lastGame && toId(lastGame.whitePlayer) === aId
-          ? bId
-          : aId;
+    const firstGame = match.subGames[0];
+
+    let nextWhite;
+    if (randomizeColor) {
+      nextWhite = crypto.randomInt(0, 2) === 0 ? aId : bId;
+    } else if (whitePlayerId === aId || whitePlayerId === bId) {
+      nextWhite = whitePlayerId;
+    } else if (isTctkyFinal && existingTiebreaks.length === 0 && firstGame?.whitePlayer) {
+      // Mục 6: First tie-break defaults to keeping Game 1 color (unless randomized or chosen explicitly)
+      nextWhite = toId(firstGame.whitePlayer);
+    } else if (lastGame && toId(lastGame.whitePlayer) === aId) {
+      // Subsequent tie-breaks alternate colors
+      nextWhite = bId;
+    } else {
+      nextWhite = aId;
+    }
 
     const gamesToAdd = Math.max(1, Math.min(4, Number(count) || 1));
     let nextNum = match.subGames.length + 1;
@@ -238,6 +273,7 @@ router.delete('/:id/history', requireAdminPin, async (req, res, next) => {
     }
 
     // Remove added tie-break games and clear all regular sub-games
+    const isTctky = tournament.format === 'tctky_league';
     match.subGames = (match.subGames || [])
       .filter((sg) => !sg.isTiebreak)
       .map((sg, idx) => {
@@ -248,6 +284,12 @@ router.delete('/:id/history', requireAdminPin, async (req, res, next) => {
         sg.playedAt = null;
         sg.whiteEloDelta = 0;
         sg.blackEloDelta = 0;
+        sg.isCancelled = false;
+        if (isTctky) {
+          sg.category = 'unselected';
+          sg.stageName = '';
+          sg.timeControl = '';
+        }
         return sg;
       });
 
@@ -285,6 +327,9 @@ router.delete('/:id', requireAdminPin, async (req, res, next) => {
     }
 
     await Match.deleteOne({ _id: match._id });
+    if (tournament.format === 'tctky_league' && match.stage !== 'final') {
+      await reconcileTctkyFinal(tournament);
+    }
     await recalculateAllInternalElos();
 
     const payload = await buildFullTournamentPayload(tournament._id);

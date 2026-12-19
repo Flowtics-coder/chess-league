@@ -10,6 +10,8 @@ export function FormatBadge({ format, className = '' }) {
       'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
     knockout:
       'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+    tctky_league:
+      'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/35',
   };
 
   return (
@@ -56,6 +58,7 @@ export function TimeControlBadge({ category, timeControl, isTiebreak = false }) 
     classical: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
     tiebreak: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-500/30',
     custom: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30',
+    unselected: 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-dashed border-slate-400/40',
   };
 
   const key = isTiebreak ? 'tiebreak' : category || 'custom';

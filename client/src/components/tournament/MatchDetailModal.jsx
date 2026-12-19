@@ -11,6 +11,8 @@ import {
   Save,
   Lock,
   RotateCcw,
+  Sparkles,
+  Ban,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAdmin } from '../../context/AdminContext';
@@ -51,6 +53,7 @@ export default function MatchDetailModal({
   const [tbStageName, setTbStageName] = useState('Tie-break Blitz');
   const [tbCount, setTbCount] = useState(1);
   const [tbWhiteId, setTbWhiteId] = useState('');
+  const [tbRandomizeColor, setTbRandomizeColor] = useState(false);
   const [addingTb, setAddingTb] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // 'reset' | 'delete' | null
   const [processingMatchAction, setProcessingMatchAction] = useState(false);
@@ -61,13 +64,36 @@ export default function MatchDetailModal({
       setEditingPgnId(null);
       setShowTbForm(false);
       setConfirmAction(null);
-      setTbWhiteId(match.playerA?._id || '');
+      setTbRandomizeColor(false);
+      if (tournament?.format === 'tctky_league' && match.stage === 'final') {
+        const existingTbs = (match.subGames || []).filter((g) => g.isTiebreak);
+        if (existingTbs.length === 0) {
+          setTbWhiteId(
+            match.subGames?.[0]?.whitePlayer?._id ||
+              match.subGames?.[0]?.whitePlayer ||
+              match.playerA?._id ||
+              ''
+          );
+        } else {
+          const lastTb = existingTbs[existingTbs.length - 1];
+          setTbWhiteId(lastTb.blackPlayer?._id || lastTb.blackPlayer || match.playerA?._id || '');
+        }
+        setTbCount(1);
+        setTbTimeControl('3+0');
+        setTbStageName('Tie-break Blitz');
+      } else {
+        setTbWhiteId(match.playerA?._id || '');
+      }
     }
-  }, [match?._id, match?.scheduledAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [match?._id, match?.scheduledAt, match?.subGames?.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!match || !tournament) return null;
 
   const isKnockout = tournament.format === 'knockout';
+  const isTctky = tournament.format === 'tctky_league';
+  const isTctkyFinal = isTctky && match.stage === 'final';
+  const supportsTiebreak = isKnockout || isTctkyFinal;
+  const hasEarlyCancelled = isTctky && (match.subGames || []).some((g) => g.isCancelled);
   const canEdit = isAdmin;
 
   const handleSaveSchedule = async () => {
@@ -111,8 +137,9 @@ export default function MatchDetailModal({
         stageName: tbStageName || 'Tie-break',
         timeControl: tbTimeControl || '3+0',
         category: 'tiebreak',
-        whitePlayerId: tbWhiteId || undefined,
-        count: Number(tbCount) || 1,
+        whitePlayerId: isTctkyFinal && tbRandomizeColor ? undefined : tbWhiteId || undefined,
+        randomizeColor: isTctkyFinal ? tbRandomizeColor : false,
+        count: isTctkyFinal ? 1 : Number(tbCount) || 1,
       });
       onTournamentUpdated?.(updatedPayload);
       setShowTbForm(false);
@@ -313,13 +340,21 @@ export default function MatchDetailModal({
               </div>
             </div>
 
-            {/* Knockout Tie-break Alert Banner */}
-            {isKnockout && match.needsTiebreak && (
+            {/* Early Termination Banner (TCTKY League > 3 pts) */}
+            {hasEarlyCancelled && (
+              <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 flex items-start gap-2.5 text-xs sm:text-sm text-emerald-700 dark:text-emerald-300">
+                <Sparkles className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                <span>{t('tctkyEarlyWinBanner')}</span>
+              </div>
+            )}
+
+            {/* Knockout / TCTKY Final Tie-break Alert Banner */}
+            {supportsTiebreak && match.needsTiebreak && (
               <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/40 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 text-sm text-rose-700 dark:text-rose-200">
                   <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
                   <span>
-                    {t('tiebreakNotice', {
+                    {t(isTctkyFinal ? 'tctkyFinalTiebreakNotice' : 'tiebreakNotice', {
                       a: formatScore(match.scoreA),
                       b: formatScore(match.scoreB),
                     })}
@@ -338,7 +373,7 @@ export default function MatchDetailModal({
             )}
 
             {/* Tie-break Form */}
-            {showTbForm && canEdit && isKnockout && (
+            {showTbForm && canEdit && supportsTiebreak && (
               <form
                 onSubmit={handleAddTiebreak}
                 className="p-4 rounded-2xl bg-fuchsia-500/10 border border-fuchsia-500/35 space-y-3"
@@ -383,8 +418,9 @@ export default function MatchDetailModal({
                     </label>
                     <select
                       value={tbWhiteId}
+                      disabled={isTctkyFinal && tbRandomizeColor}
                       onChange={(e) => setTbWhiteId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-[#0B0E14] border border-slate-300 dark:border-[#242C3D]"
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-[#0B0E14] border border-slate-300 dark:border-[#242C3D] disabled:opacity-50"
                     >
                       <option value={match.playerA?._id}>{match.playerA?.name}</option>
                       <option value={match.playerB?._id}>{match.playerB?.name}</option>
@@ -395,15 +431,27 @@ export default function MatchDetailModal({
                       {t('tiebreakCount')}
                     </label>
                     <select
-                      value={tbCount}
+                      value={isTctkyFinal ? 1 : tbCount}
+                      disabled={isTctkyFinal}
                       onChange={(e) => setTbCount(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-[#0B0E14] border border-slate-300 dark:border-[#242C3D]"
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-[#0B0E14] border border-slate-300 dark:border-[#242C3D] disabled:opacity-60"
                     >
                       <option value={1}>1</option>
-                      <option value={2}>2</option>
+                      {!isTctkyFinal && <option value={2}>2</option>}
                     </select>
                   </div>
                 </div>
+                {isTctkyFinal && (
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={tbRandomizeColor}
+                      onChange={(e) => setTbRandomizeColor(e.target.checked)}
+                      className="rounded border-slate-400 text-fuchsia-600 focus:ring-fuchsia-500"
+                    />
+                    <span>{t('tctkyRandomizeColor')}</span>
+                  </label>
+                )}
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
@@ -428,7 +476,7 @@ export default function MatchDetailModal({
               <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 {t('subGamesList')} ({(match.subGames || []).length})
               </h3>
-              {isKnockout && canEdit && !match.needsTiebreak && match.status !== 'completed' && (
+              {supportsTiebreak && canEdit && !match.needsTiebreak && match.status !== 'completed' && (
                 <button
                   onClick={() => setShowTbForm((v) => !v)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-500/35 hover:bg-fuchsia-500/25 transition"
@@ -445,14 +493,50 @@ export default function MatchDetailModal({
                 const isEditingPgn = editingPgnId === sg._id;
                 const isBusy = savingSubId === sg._id;
                 const hasPgn = Boolean(sg.pgn && sg.pgn.trim());
+                const isCancelled = Boolean(sg.isCancelled);
+
+                // For TCTKY League regular sub-games, track Black player's used modes (10+0 / 3+0 / 1+0)
+                let usedByOther = new Set();
+                let isAutoLocked = false;
+                if (isTctky && !sg.isTiebreak) {
+                  const blackId = String(sg.blackPlayer?._id || sg.blackPlayer || '');
+                  const blackGames = (match.subGames || [])
+                    .filter(
+                      (g) =>
+                        !g.isTiebreak &&
+                        String(g.blackPlayer?._id || g.blackPlayer || '') === blackId
+                    )
+                    .sort((a, b) => a.gameNumber - b.gameNumber);
+                  usedByOther = new Set(
+                    blackGames
+                      .filter(
+                        (g) =>
+                          g._id !== sg._id && ['rapid', 'blitz', 'bullet'].includes(g.category)
+                      )
+                      .map((g) => g.category)
+                  );
+                  const isLastBlackGame =
+                    blackGames.length >= 3 && blackGames[blackGames.length - 1]._id === sg._id;
+                  isAutoLocked =
+                    isLastBlackGame &&
+                    usedByOther.size >= 2 &&
+                    ['rapid', 'blitz', 'bullet'].includes(sg.category);
+                }
+
+                const tcDisplay =
+                  sg.category === 'unselected' || !sg.timeControl
+                    ? t('tctkyUnselected')
+                    : `${sg.stageName} ${sg.timeControl}`.trim();
 
                 return (
                   <div
                     key={sg._id}
                     className={`rounded-2xl p-4 border transition ${
-                      sg.isTiebreak
-                        ? 'bg-fuchsia-500/5 border-fuchsia-500/35'
-                        : 'bg-slate-50 dark:bg-[#0E121A] border-slate-200 dark:border-[#242C3D]'
+                      isCancelled
+                        ? 'opacity-60 bg-slate-100/70 dark:bg-[#0B0E14]/60 border-dashed border-slate-300 dark:border-[#242C3D]'
+                        : sg.isTiebreak
+                          ? 'bg-fuchsia-500/5 border-fuchsia-500/35'
+                          : 'bg-slate-50 dark:bg-[#0E121A] border-slate-200 dark:border-[#242C3D]'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -463,10 +547,21 @@ export default function MatchDetailModal({
                             {t('gameNum', { n: sg.gameNumber })}
                           </span>
                           <TimeControlBadge
-                            category={sg.category}
-                            timeControl={`${sg.stageName} ${sg.timeControl}`}
+                            category={sg.category || 'unselected'}
+                            timeControl={tcDisplay}
                             isTiebreak={sg.isTiebreak}
                           />
+                          {isAutoLocked && !isCancelled && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/35">
+                              {t('tctkyAutoLocked')}
+                            </span>
+                          )}
+                          {isCancelled && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200 dark:bg-[#1B2230] text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-[#2C3548]">
+                              <Ban className="w-3 h-3" />
+                              {t('tctkyCancelledEarly')}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -506,108 +601,150 @@ export default function MatchDetailModal({
                             {renderEloDelta(sg.blackEloDelta)}
                           </div>
                         </div>
+
+                        {/* TCTKY League Black Player Time Control Choice (Mục 3.2) */}
+                        {isTctky && !sg.isTiebreak && !isCancelled && canEdit && (
+                          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                              {t('tctkyBlackChoice')}
+                            </span>
+                            {[
+                              { key: 'rapid', label: '10+0' },
+                              { key: 'blitz', label: '3+0' },
+                              { key: 'bullet', label: '1+0' },
+                            ].map((opt) => {
+                              const isSelected = sg.category === opt.key;
+                              const isUsedElsewhere = usedByOther.has(opt.key);
+                              const disabled =
+                                isBusy || isUsedElsewhere || (isAutoLocked && !isSelected);
+                              return (
+                                <button
+                                  key={opt.key}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() =>
+                                    handleUpdateSubGame(sg._id, {
+                                      selectedTimeControl: isSelected ? 'unselected' : opt.key,
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold border transition ${
+                                    isSelected
+                                      ? 'bg-violet-600 text-white border-violet-500 shadow-sm'
+                                      : isUsedElsewhere
+                                        ? 'bg-slate-100 dark:bg-[#0B0E14] text-slate-400 dark:text-slate-600 border-slate-200 dark:border-[#1E2534] line-through opacity-50 cursor-not-allowed'
+                                        : 'bg-white dark:bg-[#151A23] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-[#242C3D] hover:border-violet-500/60'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       {/* Right: Result buttons (Admin) or Badge (Public) + PGN / Chess.com actions */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        {canEdit ? (
-                          <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-[#242C3D] bg-white dark:bg-[#151A23] p-0.5">
-                            {[
-                              { val: '1-0', label: '1-0' },
-                              { val: '0.5-0.5', label: '½-½' },
-                              { val: '0-1', label: '0-1' },
-                            ].map((opt) => (
-                              <button
-                                key={opt.val}
-                                disabled={isBusy}
-                                onClick={() =>
-                                  handleUpdateSubGame(sg._id, {
-                                    result: sg.result === opt.val ? null : opt.val,
-                                  })
-                                }
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
-                                  sg.result === opt.val
-                                    ? 'bg-amber-500 text-slate-950 shadow-sm'
-                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1F2735]'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="px-3 py-1.5 rounded-xl text-xs font-mono font-extrabold bg-white dark:bg-[#151A23] border border-slate-200 dark:border-[#242C3D] text-amber-600 dark:text-amber-400">
-                            {formatResultShort(sg.result)}
-                          </span>
-                        )}
+                      {!isCancelled && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canEdit ? (
+                            <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-[#242C3D] bg-white dark:bg-[#151A23] p-0.5">
+                              {[
+                                { val: '1-0', label: '1-0' },
+                                { val: '0.5-0.5', label: '½-½' },
+                                { val: '0-1', label: '0-1' },
+                              ].map((opt) => (
+                                <button
+                                  key={opt.val}
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleUpdateSubGame(sg._id, {
+                                      result: sg.result === opt.val ? null : opt.val,
+                                    })
+                                  }
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
+                                    sg.result === opt.val
+                                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1F2735]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="px-3 py-1.5 rounded-xl text-xs font-mono font-extrabold bg-white dark:bg-[#151A23] border border-slate-200 dark:border-[#242C3D] text-amber-600 dark:text-amber-400">
+                              {formatResultShort(sg.result)}
+                            </span>
+                          )}
 
-                        {hasPgn && (
-                          <button
-                            onClick={() => onOpenPgnViewer?.(sg)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                            <span>{t('viewPgn')}</span>
-                          </button>
-                        )}
-
-                        {canEdit && (
-                          <>
+                          {hasPgn && (
                             <button
-                              onClick={() => {
-                                if (isEditingPgn) {
-                                  setEditingPgnId(null);
-                                } else {
-                                  setEditingPgnId(sg._id);
-                                  setPgnDraft(sg.pgn || '');
-                                }
-                              }}
-                              title={t('editPgn')}
-                              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-[#151A23] border border-slate-200 dark:border-[#242C3D] text-slate-700 dark:text-slate-200 hover:border-amber-500/50 transition"
+                              onClick={() => onOpenPgnViewer?.(sg)}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
                             >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">PGN</span>
+                              <Play className="w-3.5 h-3.5" />
+                              <span>{t('viewPgn')}</span>
                             </button>
+                          )}
 
-                            <button
-                              onClick={() => setImportSubGame(sg)}
-                              title={t('fetchChessCom')}
-                              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25 transition"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span className="hidden md:inline">{t('fetchChessCom')}</span>
-                            </button>
-
-                            {(sg.result || hasPgn) && (
+                          {canEdit && (
+                            <>
                               <button
-                                onClick={() =>
-                                  handleUpdateSubGame(sg._id, {
-                                    result: null,
-                                    pgn: '',
-                                    chessComUrl: '',
-                                  })
-                                }
-                                disabled={isBusy}
-                                title={t('clearSubGameTooltip')}
-                                className="p-1.5 rounded-xl text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition"
+                                onClick={() => {
+                                  if (isEditingPgn) {
+                                    setEditingPgnId(null);
+                                  } else {
+                                    setEditingPgnId(sg._id);
+                                    setPgnDraft(sg.pgn || '');
+                                  }
+                                }}
+                                title={t('editPgn')}
+                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-[#151A23] border border-slate-200 dark:border-[#242C3D] text-slate-700 dark:text-slate-200 hover:border-amber-500/50 transition"
                               >
-                                <RotateCcw className="w-4 h-4" />
+                                <FileText className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">PGN</span>
                               </button>
-                            )}
 
-                            {sg.isTiebreak && (
                               <button
-                                onClick={() => handleRemoveTiebreak(sg._id)}
-                                disabled={isBusy}
-                                title={t('removeTiebreak')}
-                                className="p-1.5 rounded-xl text-rose-500 hover:bg-rose-500/15 transition"
+                                onClick={() => setImportSubGame(sg)}
+                                title={t('fetchChessCom')}
+                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25 transition"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Download className="w-3.5 h-3.5" />
+                                <span className="hidden md:inline">{t('fetchChessCom')}</span>
                               </button>
-                            )}
-                          </>
-                        )}
-                      </div>
+
+                              {(sg.result || hasPgn) && (
+                                <button
+                                  onClick={() =>
+                                    handleUpdateSubGame(sg._id, {
+                                      result: null,
+                                      pgn: '',
+                                      chessComUrl: '',
+                                    })
+                                  }
+                                  disabled={isBusy}
+                                  title={t('clearSubGameTooltip')}
+                                  className="p-1.5 rounded-xl text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition"
+                                >
+                                  <RotateCcw className="w-4 h-4" />
+                                </button>
+                              )}
+
+                              {sg.isTiebreak && (
+                                <button
+                                  onClick={() => handleRemoveTiebreak(sg._id)}
+                                  disabled={isBusy}
+                                  title={t('removeTiebreak')}
+                                  className="p-1.5 rounded-xl text-rose-500 hover:bg-rose-500/15 transition"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Inline PGN Paste / Edit Drawer */}

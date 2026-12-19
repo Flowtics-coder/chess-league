@@ -97,7 +97,7 @@ router.get('/h2h', async (req, res, next) => {
       let bMatchPts = 0;
 
       for (const sg of m.subGames || []) {
-        if (!sg.result) continue;
+        if (sg.isCancelled || !sg.result) continue;
         const wId = toId(sg.whitePlayer);
         const blId = toId(sg.blackPlayer);
         aMatchGames += 1;
@@ -297,6 +297,7 @@ router.get('/:id/profile', async (req, res, next) => {
       }
 
       for (const sg of m.subGames || []) {
+        if (sg.isCancelled) continue;
         const wId = toId(sg.whitePlayer);
         const blId = toId(sg.blackPlayer);
         if (wId !== pid && blId !== pid) continue;

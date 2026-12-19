@@ -23,6 +23,7 @@ import BracketView from './BracketView';
 import MatchDetailModal from './MatchDetailModal';
 import CreateSeasonModal from './CreateSeasonModal';
 import FinishSeasonModal from './FinishSeasonModal';
+import TctkyFinalCard from './TctkyFinalCard';
 
 export default function CurrentTournamentView({
   onOpenPgnViewer,
@@ -125,6 +126,13 @@ export default function CurrentTournamentView({
   const tournament = detail?.tournament;
   const isKnockout = tournament?.format === 'knockout';
   const isSwiss = tournament?.format === 'swiss';
+  const isTctky = tournament?.format === 'tctky_league';
+  const tctkyFinalMatch = isTctky
+    ? (detail?.matches || []).find((m) => m.stage === 'final') || null
+    : null;
+  const groupScheduleMatches = isTctky
+    ? (detail?.matches || []).filter((m) => m.stage !== 'final')
+    : detail?.matches || [];
 
   return (
     <div className="space-y-6">
@@ -309,6 +317,14 @@ export default function CurrentTournamentView({
             )}
           </div>
 
+          {/* TCTKY League Stage 2 Grand Final Spotlight */}
+          {isTctky && (
+            <TctkyFinalCard
+              finalMatch={tctkyFinalMatch}
+              onSelectMatch={(m) => setActiveMatchId(m._id)}
+            />
+          )}
+
           {/* Primary Content Area */}
           {isKnockout ? (
             subTab === 'bracket' ? (
@@ -339,7 +355,7 @@ export default function CurrentTournamentView({
                 </h2>
                 <ScheduleView
                   tournament={tournament}
-                  matches={detail.matches}
+                  matches={groupScheduleMatches}
                   onSelectMatch={(m) => setActiveMatchId(m._id)}
                 />
               </div>
@@ -347,7 +363,7 @@ export default function CurrentTournamentView({
           ) : (
             <ScheduleView
               tournament={tournament}
-              matches={detail.matches}
+              matches={groupScheduleMatches}
               onSelectMatch={(m) => setActiveMatchId(m._id)}
             />
           )}

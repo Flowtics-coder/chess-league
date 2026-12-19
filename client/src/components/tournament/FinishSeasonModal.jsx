@@ -35,6 +35,41 @@ export default function FinishSeasonModal({ open, tournament, matches = [], stan
       return items;
     }
 
+    if (tournament.format === 'tctky_league') {
+      const finalMatch = matches.find((m) => m.stage === 'final');
+      const items = [];
+      if (finalMatch?.winner) {
+        const wId = String(finalMatch.winner._id || finalMatch.winner);
+        const first =
+          String(finalMatch.playerA?._id) === wId ? finalMatch.playerA : finalMatch.playerB;
+        const second =
+          String(finalMatch.playerA?._id) === wId ? finalMatch.playerB : finalMatch.playerA;
+        const firstScore =
+          String(finalMatch.playerA?._id) === wId ? finalMatch.scoreA : finalMatch.scoreB;
+        const secondScore =
+          String(finalMatch.playerA?._id) === wId ? finalMatch.scoreB : finalMatch.scoreA;
+        items.push({
+          place: 1,
+          player: first,
+          sub: `${t('roundFinal')}: ${formatScore(firstScore)} - ${formatScore(secondScore)}`,
+        });
+        items.push({
+          place: 2,
+          player: second,
+          sub: `${t('roundFinal')}: ${formatScore(secondScore)} - ${formatScore(firstScore)}`,
+        });
+      }
+      const thirdRow = standings[2];
+      if (thirdRow?.player) {
+        items.push({
+          place: 3,
+          player: thirdRow.player,
+          sub: `${formatScore(thirdRow.matchPoints)} pts · ${thirdRow.primaryTiebreakLabel}: ${thirdRow.primaryTiebreakValue}`,
+        });
+      }
+      return items;
+    }
+
     return standings.slice(0, 3).map((row, i) => ({
       place: i + 1,
       player: row.player,
@@ -43,6 +78,10 @@ export default function FinishSeasonModal({ open, tournament, matches = [], stan
   }, [tournament, matches, standings, t]);
 
   if (!open || !tournament) return null;
+
+  const tctkyMissingFinalWinner =
+    tournament.format === 'tctky_league' &&
+    !matches.find((m) => m.stage === 'final' && m.status === 'completed' && m.winner);
 
   const handleConfirm = async () => {
     setLoading(true);
@@ -82,6 +121,12 @@ export default function FinishSeasonModal({ open, tournament, matches = [], stan
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             {t('finishSeasonDesc', { name: tournament.name })}
           </p>
+
+          {tctkyMissingFinalWinner && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
+              {t('tctkyFinalWaiting')}
+            </div>
+          )}
 
           {previewTop3.length > 0 && (
             <div className="space-y-2">
@@ -141,7 +186,7 @@ export default function FinishSeasonModal({ open, tournament, matches = [], stan
           </button>
           <button
             onClick={handleConfirm}
-            disabled={loading}
+            disabled={loading || tctkyMissingFinalWinner}
             className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition disabled:opacity-50"
           >
             <Trophy className="w-4 h-4" />

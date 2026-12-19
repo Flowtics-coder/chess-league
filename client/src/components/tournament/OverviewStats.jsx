@@ -148,6 +148,11 @@ export default function OverviewStats({ tournament, overview, onOpenPlayerProfil
               {tournament.legs === 2 ? t('leg2') : t('leg1')}
             </span>
           )}
+          {tournament.format === 'tctky_league' && overview.groupStageCompleted && (
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35">
+              {t('roundFinal')}
+            </span>
+          )}
         </div>
         <p className="mt-2 text-xs font-medium text-slate-700 dark:text-slate-300">
           {t('statScaleDetail', {

@@ -111,8 +111,9 @@ export default function ScheduleView({ tournament, matches = [], onSelectMatch }
 
                 const pA = match.playerA;
                 const pB = match.playerB;
-                const doneGames = (match.subGames || []).filter((sg) => sg.result !== null).length;
-                const totalGames = (match.subGames || []).length;
+                const activeSubGames = (match.subGames || []).filter((sg) => !sg.isCancelled);
+                const doneGames = activeSubGames.filter((sg) => sg.result !== null).length;
+                const totalGames = activeSubGames.length;
                 const winnerId = match.winner?._id || match.winner;
                 const aWon = winnerId && pA && String(winnerId) === String(pA._id);
                 const bWon = winnerId && pB && String(winnerId) === String(pB._id);

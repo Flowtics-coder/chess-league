@@ -6,15 +6,17 @@ import {
   Repeat,
   Shuffle,
   GitBranch,
+  Crown,
   Check,
   Search,
   Trophy,
+  Info,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAdmin } from '../../context/AdminContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import Avatar from '../common/Avatar';
-import { TitleBadge } from '../common/Badge';
+import { TitleBadge, TimeControlBadge } from '../common/Badge';
 
 const createEmptyStage = () => ({
   stageName: '',
@@ -45,8 +47,11 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
     api
       .getPlayers()
       .then((list) => {
-        setPlayers(list || []);
-        setSelectedIds((list || []).map((p) => p._id));
+        const all = list || [];
+        setPlayers(all);
+        setSelectedIds(
+          (format === 'tctky_league' ? all.slice(0, 6) : all).map((p) => p._id)
+        );
       })
       .catch((err) => showToast(err.message, 'error'));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -68,10 +73,27 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
 
   if (!open) return null;
 
+  const isTctky = format === 'tctky_league';
+  const isPlayerCountValid = isTctky
+    ? selectedIds.length >= 2 && selectedIds.length <= 6
+    : selectedIds.length >= 3;
+
+  const handleSelectFormat = (nextFormat) => {
+    setFormat(nextFormat);
+    if (nextFormat === 'tctky_league') {
+      setSelectedIds((prev) => (prev.length > 6 ? prev.slice(0, 6) : prev));
+    }
+  };
+
   const togglePlayer = (id) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (isTctky && prev.length >= 6) {
+        showToast(t('tctkyPlayersRangeError'), 'error');
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   const addStage = () => {
@@ -92,21 +114,28 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
       showToast(`${t('seasonName')} is required`, 'error');
       return;
     }
-    if (selectedIds.length < 3) {
-      showToast(t('minPlayersError'), 'error');
-      return;
-    }
+    if (isTctky) {
+      if (selectedIds.length < 2 || selectedIds.length > 6) {
+        showToast(t('tctkyPlayersRangeError'), 'error');
+        return;
+      }
+    } else {
+      if (selectedIds.length < 3) {
+        showToast(t('minPlayersError'), 'error');
+        return;
+      }
 
-    const hasInvalidStage = stages.some(
-      (s) =>
-        !s.stageName.trim() ||
-        !s.category ||
-        !s.timeControl.trim() ||
-        !(Number(s.gamesCount) >= 1)
-    );
-    if (hasInvalidStage) {
-      showToast(t('stageIncompleteError'), 'error');
-      return;
+      const hasInvalidStage = stages.some(
+        (s) =>
+          !s.stageName.trim() ||
+          !s.category ||
+          !s.timeControl.trim() ||
+          !(Number(s.gamesCount) >= 1)
+      );
+      if (hasInvalidStage) {
+        showToast(t('stageIncompleteError'), 'error');
+        return;
+      }
     }
 
     setLoading(true);
@@ -117,14 +146,18 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
         format,
         legs: format === 'round_robin' ? legs : 1,
         totalRounds: format === 'swiss' ? Number(swissRounds) : undefined,
-        seedingBasis,
+        seedingBasis: isTctky ? 'random' : seedingBasis,
         playerIds: selectedIds,
-        seriesConfig: stages.map((s) => ({
-          stageName: s.stageName.trim(),
-          category: s.category,
-          timeControl: s.timeControl.trim(),
-          gamesCount: Math.max(1, Number(s.gamesCount) || 1),
-        })),
+        ...(isTctky
+          ? {}
+          : {
+              seriesConfig: stages.map((s) => ({
+                stageName: s.stageName.trim(),
+                category: s.category,
+                timeControl: s.timeControl.trim(),
+                gamesCount: Math.max(1, Number(s.gamesCount) || 1),
+              })),
+            }),
       });
       showToast(t('seasonCreatedSuccess'), 'success');
       setName('');
@@ -143,6 +176,7 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
     { id: 'round_robin', icon: Repeat, title: t('format_round_robin'), desc: t('formatRRDesc') },
     { id: 'swiss', icon: Shuffle, title: t('format_swiss'), desc: t('formatSwissDesc') },
     { id: 'knockout', icon: GitBranch, title: t('format_knockout'), desc: t('formatKODesc') },
+    { id: 'tctky_league', icon: Crown, title: t('format_tctky_league'), desc: t('formatTctkyDesc') },
   ];
 
   return (
@@ -185,16 +219,22 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5">
                 {t('seedingBasisLabel')}
               </label>
-              <select
-                value={seedingBasis}
-                onChange={(e) => setSeedingBasis(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-[#242C3D] text-slate-900 dark:text-white"
-              >
-                <option value="internalElo">{t('seedInternalElo')}</option>
-                <option value="rapid">{t('seedRapid')}</option>
-                <option value="blitz">{t('seedBlitz')}</option>
-                <option value="bullet">{t('seedBullet')}</option>
-              </select>
+              {isTctky ? (
+                <div className="w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-violet-500/10 border border-violet-500/35 text-violet-700 dark:text-violet-300">
+                  {t('tctkySeedAutoRandom')}
+                </div>
+              ) : (
+                <select
+                  value={seedingBasis}
+                  onChange={(e) => setSeedingBasis(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-[#242C3D] text-slate-900 dark:text-white"
+                >
+                  <option value="internalElo">{t('seedInternalElo')}</option>
+                  <option value="rapid">{t('seedRapid')}</option>
+                  <option value="blitz">{t('seedBlitz')}</option>
+                  <option value="bullet">{t('seedBullet')}</option>
+                </select>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -215,25 +255,32 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
               {t('chooseFormat')}
             </label>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {formatOptions.map((opt) => {
                 const Icon = opt.icon;
                 const active = format === opt.id;
+                const isTctkyOpt = opt.id === 'tctky_league';
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setFormat(opt.id)}
+                    onClick={() => handleSelectFormat(opt.id)}
                     className={`p-4 rounded-2xl border text-left transition ${
                       active
-                        ? 'bg-amber-500/10 border-amber-500 ring-1 ring-amber-500/40'
+                        ? isTctkyOpt
+                          ? 'bg-violet-500/10 border-violet-500 ring-1 ring-violet-500/40'
+                          : 'bg-amber-500/10 border-amber-500 ring-1 ring-amber-500/40'
                         : 'bg-slate-50 dark:bg-[#0E121A] border-slate-200 dark:border-[#242C3D] hover:border-amber-500/40'
                     }`}
                   >
                     <div className="flex items-center gap-2 mb-1.5">
                       <Icon
                         className={`w-4 h-4 ${
-                          active ? 'text-amber-500' : 'text-slate-400'
+                          active
+                            ? isTctkyOpt
+                              ? 'text-violet-500'
+                              : 'text-amber-500'
+                            : 'text-slate-400'
                         }`}
                       />
                       <span className="font-bold text-sm text-slate-900 dark:text-white">
@@ -293,8 +340,31 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
             )}
           </div>
 
-          {/* 3. Match Series Builder */}
-          <div className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-[#0E121A] border border-slate-200 dark:border-[#242C3D]">
+          {/* 3. Match Series Builder OR TCTKY Official Rules Box */}
+          {isTctky ? (
+            <div className="space-y-3 p-4 rounded-2xl bg-violet-500/5 border border-violet-500/35">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Info className="w-4 h-4 text-violet-500 shrink-0" />
+                  <h3 className="text-sm font-extrabold text-violet-700 dark:text-violet-300">
+                    {t('tctkyRulesHeading')}
+                  </h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <TimeControlBadge category="rapid" timeControl="2×10+0" />
+                  <TimeControlBadge category="blitz" timeControl="2×3+0" />
+                  <TimeControlBadge category="bullet" timeControl="2×1+0" />
+                </div>
+              </div>
+              <div className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <p>{t('tctkyRule1')}</p>
+                <p>{t('tctkyRule2')}</p>
+                <p>{t('tctkyRule3')}</p>
+                <p>{t('tctkyRule4')}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-[#0E121A] border border-slate-200 dark:border-[#242C3D]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
@@ -433,22 +503,24 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
               <span>{t('addStage')}</span>
             </button>
           </div>
+          )}
 
-          {/* 4. Select Club Players (N >= 3) */}
+          {/* 4. Select Club Players */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  {t('selectPlayers')}
+                  {isTctky ? t('tctkySelectPlayers') : t('selectPlayers')}
                 </h3>
                 <span
                   className={`text-xs font-semibold ${
-                    selectedIds.length >= 3
+                    isPlayerCountValid
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-rose-500'
                   }`}
                 >
                   {t('selectedCount', { count: selectedIds.length })}
+                  {isTctky ? ' / 6' : ''}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -463,7 +535,11 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSelectedIds(players.map((p) => p._id))}
+                  onClick={() =>
+                    setSelectedIds(
+                      (isTctky ? players.slice(0, 6) : players).map((p) => p._id)
+                    )
+                  }
                   className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-[#1B2230] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#242C3D]"
                 >
                   {t('selectAll')}
@@ -532,7 +608,7 @@ export default function CreateSeasonModal({ open, onClose, onCreated }) {
             </button>
             <button
               type="submit"
-              disabled={loading || selectedIds.length < 3}
+              disabled={loading || !isPlayerCountValid}
               className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20 transition disabled:opacity-50"
             >
               <Trophy className="w-4 h-4" />

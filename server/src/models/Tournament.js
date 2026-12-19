@@ -42,7 +42,7 @@ const tournamentSchema = new mongoose.Schema(
     },
     format: {
       type: String,
-      enum: ['round_robin', 'swiss', 'knockout'],
+      enum: ['round_robin', 'swiss', 'knockout', 'tctky_league'],
       required: true,
     },
     status: {

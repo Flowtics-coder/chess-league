@@ -6,7 +6,9 @@ const ChampionFrame = require('../models/ChampionFrame');
 const { requireAdminPin } = require('../middleware/adminAuth');
 const { computeStandings } = require('../services/standingsService');
 const {
+  shuffleArray,
   generateRoundRobinMatches,
+  generateTctkyLeagueMatches,
   generateSwissRound1,
   generateSwissNextRound,
   generateKnockoutBracket,
@@ -65,14 +67,18 @@ async function buildFullTournamentPayload(tournamentId) {
 
   for (const m of playableMatches) {
     const sgs = m.subGames || [];
-    totalScheduledSubGames += sgs.length > 0 ? sgs.length : gamesPerMatch;
-    for (const sg of sgs) {
+    const activeSgs = sgs.filter((sg) => !sg.isCancelled);
+    totalScheduledSubGames += activeSgs.length > 0 ? activeSgs.length : gamesPerMatch;
+    for (const sg of activeSgs) {
       if (sg.result) playedSubGames += 1;
     }
   }
 
   let currentRoundNumber = tournament.currentRound || 1;
   let currentRoundName = `Round ${currentRoundNumber}`;
+  let groupStageCompleted = false;
+  let finalMatch = null;
+
   if (tournament.format === 'knockout') {
     const activeKoMatches = matches.filter(
       (m) => m.bracketType === 'main' && !m.isBye && m.status !== 'completed'
@@ -83,6 +89,22 @@ async function buildFullTournamentPayload(tournamentId) {
     } else {
       currentRoundNumber = tournament.totalRounds;
       currentRoundName = 'Final';
+    }
+  } else if (tournament.format === 'tctky_league') {
+    const groupMatches = matches.filter((m) => m.stage !== 'final' && !m.isBye);
+    groupStageCompleted =
+      groupMatches.length > 0 && groupMatches.every((m) => m.status === 'completed');
+    const foundFinal = matches.find((m) => m.stage === 'final') || null;
+    if (foundFinal) {
+      currentRoundNumber = tournament.totalRounds;
+      currentRoundName = 'Final';
+    } else {
+      const activeGroup = groupMatches.filter((m) => m.status !== 'completed');
+      currentRoundNumber =
+        activeGroup.length > 0
+          ? Math.min(...activeGroup.map((m) => m.round))
+          : Math.max(1, tournament.totalRounds - 1);
+      currentRoundName = `Round ${currentRoundNumber}`;
     }
   }
 
@@ -99,20 +121,27 @@ async function buildFullTournamentPayload(tournamentId) {
       currentRoundMatches.every((m) => m.isBye || m.status === 'completed');
   }
 
-  // Flag knockout ties needing tiebreak
+  // Flag Knockout ties and TCTKY League Final ties needing sudden-death tie-break
   const enrichedMatches = matches.map((m) => {
+    const activeSubGames = (m.subGames || []).filter((sg) => !sg.isCancelled);
     const allPlayed =
       !m.isBye &&
-      m.subGames &&
-      m.subGames.length > 0 &&
-      m.subGames.every((sg) => sg.result !== null);
+      activeSubGames.length > 0 &&
+      activeSubGames.every((sg) => sg.result !== null);
+    const supportsTiebreak =
+      tournament.format === 'knockout' ||
+      (tournament.format === 'tctky_league' && m.stage === 'final');
     const needsTiebreak =
-      tournament.format === 'knockout' &&
+      supportsTiebreak &&
       allPlayed &&
       m.scoreA === m.scoreB &&
       m.status !== 'completed';
     return { ...m, needsTiebreak };
   });
+
+  if (tournament.format === 'tctky_league') {
+    finalMatch = enrichedMatches.find((m) => m.stage === 'final') || null;
+  }
 
   return {
     tournament,
@@ -129,6 +158,8 @@ async function buildFullTournamentPayload(tournamentId) {
       currentRoundNumber,
       currentRoundName,
       canPairNextSwissRound,
+      groupStageCompleted,
+      finalMatchId: finalMatch?._id || null,
     },
   };
 }
@@ -213,45 +244,61 @@ router.post('/', requireAdminPin, async (req, res, next) => {
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Season name is required' });
     }
-    if (!['round_robin', 'swiss', 'knockout'].includes(format)) {
+    if (!['round_robin', 'swiss', 'knockout', 'tctky_league'].includes(format)) {
       return res.status(400).json({ error: 'Invalid tournament format' });
     }
 
     const uniqueIds = Array.from(new Set(playerIds.map(String)));
-    if (uniqueIds.length < 3) {
+    if (format === 'tctky_league') {
+      if (uniqueIds.length < 2 || uniqueIds.length > 6) {
+        return res.status(400).json({ error: 'TCTKY League requires between 2 and 6 players.' });
+      }
+    } else if (uniqueIds.length < 3) {
       return res.status(400).json({ error: 'At least 3 players are required to create a season' });
     }
 
     const validSeries =
-      Array.isArray(seriesConfig) && seriesConfig.length > 0
-        ? seriesConfig.map((s) => ({
-            stageName: String(s.stageName || s.category || 'Stage').trim(),
-            category: ['bullet', 'blitz', 'rapid', 'classical', 'custom'].includes(s.category)
-              ? s.category
-              : 'blitz',
-            timeControl: String(s.timeControl || '3+0').trim(),
-            gamesCount: Math.max(1, Math.min(20, Number(s.gamesCount) || 1)),
-          }))
-        : [
-            { stageName: 'Bullet', category: 'bullet', timeControl: '1+0', gamesCount: 2 },
-            { stageName: 'Blitz', category: 'blitz', timeControl: '3+0', gamesCount: 2 },
+      format === 'tctky_league'
+        ? [
             { stageName: 'Rapid', category: 'rapid', timeControl: '10+0', gamesCount: 2 },
-          ];
+            { stageName: 'Blitz', category: 'blitz', timeControl: '3+0', gamesCount: 2 },
+            { stageName: 'Bullet', category: 'bullet', timeControl: '1+0', gamesCount: 2 },
+          ]
+        : Array.isArray(seriesConfig) && seriesConfig.length > 0
+          ? seriesConfig.map((s) => ({
+              stageName: String(s.stageName || s.category || 'Stage').trim(),
+              category: ['bullet', 'blitz', 'rapid', 'classical', 'custom'].includes(s.category)
+                ? s.category
+                : 'blitz',
+              timeControl: String(s.timeControl || '3+0').trim(),
+              gamesCount: Math.max(1, Math.min(20, Number(s.gamesCount) || 1)),
+            }))
+          : [
+              { stageName: 'Bullet', category: 'bullet', timeControl: '1+0', gamesCount: 2 },
+              { stageName: 'Blitz', category: 'blitz', timeControl: '3+0', gamesCount: 2 },
+              { stageName: 'Rapid', category: 'rapid', timeControl: '10+0', gamesCount: 2 },
+            ];
 
-    const playerDocs = await Player.find({ _id: { $in: uniqueIds } });
-    if (playerDocs.length < 3) {
+    let playerDocs = await Player.find({ _id: { $in: uniqueIds } });
+    const minRequired = format === 'tctky_league' ? 2 : 3;
+    if (playerDocs.length < minRequired) {
       return res.status(400).json({ error: 'Some selected players could not be found' });
     }
 
     // Force-sync latest Chess.com Elo (maxAgeMinutes = 0) before seeding & pairing (never touches avatar/name/bio)
     await autoSyncStalePlayers(playerDocs, 0);
 
-    // Sort players by seeding rating descending
-    playerDocs.sort((a, b) => {
-      const diff = getSeedingRating(b, seedingBasis) - getSeedingRating(a, seedingBasis);
-      if (diff !== 0) return diff;
-      return a.name.localeCompare(b.name);
-    });
+    if (format === 'tctky_league') {
+      // Mục 2.1.1: Initial seeding order is completely randomized
+      playerDocs = shuffleArray(playerDocs);
+    } else {
+      // Sort players by seeding rating descending
+      playerDocs.sort((a, b) => {
+        const diff = getSeedingRating(b, seedingBasis) - getSeedingRating(a, seedingBasis);
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name);
+      });
+    }
 
     const seededPlayers = playerDocs.map((p, idx) => ({
       player: p._id,
@@ -263,6 +310,9 @@ router.post('/', requireAdminPin, async (req, res, next) => {
     if (format === 'round_robin') {
       const m = seededPlayers.length % 2 === 0 ? seededPlayers.length : seededPlayers.length + 1;
       computedTotalRounds = (m - 1) * parsedLegs;
+    } else if (format === 'tctky_league') {
+      const m = seededPlayers.length % 2 === 0 ? seededPlayers.length : seededPlayers.length + 1;
+      computedTotalRounds = m - 1 + 1; // Group stage rounds + Final stage
     } else if (format === 'swiss') {
       const maxRecommended = Math.max(1, seededPlayers.length - 1);
       const requested = Number(totalRounds) || Math.min(maxRecommended, Math.ceil(Math.log2(seededPlayers.length)) + 1);
@@ -291,6 +341,9 @@ router.post('/', requireAdminPin, async (req, res, next) => {
     if (format === 'round_robin') {
       const rr = generateRoundRobinMatches(tournament, seededPlayers);
       generatedMatches = rr.matches;
+    } else if (format === 'tctky_league') {
+      const tctky = generateTctkyLeagueMatches(tournament, seededPlayers);
+      generatedMatches = tctky.matches;
     } else if (format === 'swiss') {
       generatedMatches = generateSwissRound1(tournament, seededPlayers);
     } else if (format === 'knockout') {
@@ -414,6 +467,42 @@ router.post('/:id/finish', requireAdminPin, async (req, res, next) => {
       firstEntry = toPodium(finalWinnerId, 'Champion');
       secondEntry = toPodium(finalLoserId, 'Finalist');
       thirdEntry = toPodium(thirdId, '3rd Place');
+    } else if (tournament.format === 'tctky_league') {
+      const finalMatch = matches.find((m) => m.stage === 'final');
+      if (!finalMatch || finalMatch.status !== 'completed' || !finalMatch.winner) {
+        return res.status(400).json({
+          error: 'The TCTKY League Final Match (Top 1 vs Top 2) must be completed before finishing the season.',
+        });
+      }
+
+      const finalWinnerId = toId(finalMatch.winner);
+      const finalLoserId =
+        finalWinnerId === toId(finalMatch.playerA)
+          ? toId(finalMatch.playerB)
+          : toId(finalMatch.playerA);
+
+      const thirdRow = standings.find(
+        (r) => r.playerId !== finalWinnerId && r.playerId !== finalLoserId
+      );
+
+      const toTctkyPodium = (pid, label) => {
+        if (!pid) return null;
+        const st = standingsMap.get(pid);
+        return {
+          player: pid,
+          matchPoints: st?.matchPoints ?? 0,
+          tiebreakLabel: label,
+          tiebreakValue: st?.gameDiff ?? 0,
+          gamePoints: st?.gamePoints ?? 0,
+          wins: st?.wins ?? 0,
+          draws: st?.draws ?? 0,
+          losses: st?.losses ?? 0,
+        };
+      };
+
+      firstEntry = toTctkyPodium(finalWinnerId, 'Champion');
+      secondEntry = toTctkyPodium(finalLoserId, 'Finalist');
+      thirdEntry = thirdRow ? toTctkyPodium(thirdRow.playerId, 'HS Ván') : null;
     } else {
       // Round Robin or Swiss
       const toPodium = (row) => {

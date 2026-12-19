@@ -2,14 +2,15 @@ const mongoose = require('mongoose');
 
 const subGameSchema = new mongoose.Schema({
   gameNumber: { type: Number, required: true },
-  stageName: { type: String, required: true, trim: true },
+  stageName: { type: String, default: '', trim: true },
   category: {
     type: String,
-    enum: ['bullet', 'blitz', 'rapid', 'classical', 'tiebreak', 'custom'],
+    enum: ['bullet', 'blitz', 'rapid', 'classical', 'tiebreak', 'custom', 'unselected'],
     default: 'blitz',
   },
-  timeControl: { type: String, required: true, trim: true },
+  timeControl: { type: String, default: '', trim: true },
   isTiebreak: { type: Boolean, default: false },
+  isCancelled: { type: Boolean, default: false },
   whitePlayer: { type: mongoose.Schema.Types.ObjectId, ref: 'Player', required: true },
   blackPlayer: { type: mongoose.Schema.Types.ObjectId, ref: 'Player', required: true },
   result: {
@@ -43,6 +44,11 @@ const matchSchema = new mongoose.Schema(
     matchOrder: {
       type: Number,
       default: 0,
+    },
+    stage: {
+      type: String,
+      enum: ['group', 'final', null],
+      default: null,
     },
     bracketType: {
       type: String,

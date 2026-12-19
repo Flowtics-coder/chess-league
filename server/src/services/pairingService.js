@@ -1,6 +1,26 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Match = require('../models/Match');
 const { computeStandings } = require('./standingsService');
+
+const TCTKY_TIME_CONTROLS = {
+  rapid: { stageName: 'Rapid', category: 'rapid', timeControl: '10+0' },
+  blitz: { stageName: 'Blitz', category: 'blitz', timeControl: '3+0' },
+  bullet: { stageName: 'Bullet', category: 'bullet', timeControl: '1+0' },
+};
+
+const TCTKY_VALID_CHOICES = ['rapid', 'blitz', 'bullet'];
+
+function shuffleArray(items) {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
 
 function toId(val) {
   if (!val) return null;
@@ -162,6 +182,301 @@ function generateRoundRobinMatches(tournament, seededPlayers) {
     totalRounds: roundsPerLeg * legs,
     matches: matchDocs,
   };
+}
+
+/**
+ * TCTKY League 6-game sub-game builder (Mục 3.1 & 3.2):
+ * - Game 1 White/Black color is drawn randomly 50/50.
+ * - Strictly alternates every game: Game 1 White plays White on 1, 3, 5 and Black on 2, 4, 6.
+ * - Time control starts as 'unselected' so Black chooses (10+0 / 3+0 / 1+0) for each game.
+ */
+function buildTctkySubGames(playerAId, playerBId) {
+  const aStartsWhite = crypto.randomInt(0, 2) === 0;
+  const subGames = [];
+  for (let g = 1; g <= 6; g += 1) {
+    const isOddGame = g % 2 === 1;
+    const aIsWhite = isOddGame ? aStartsWhite : !aStartsWhite;
+    subGames.push({
+      gameNumber: g,
+      stageName: '',
+      category: 'unselected',
+      timeControl: '',
+      isTiebreak: false,
+      isCancelled: false,
+      whitePlayer: aIsWhite ? playerAId : playerBId,
+      blackPlayer: aIsWhite ? playerBId : playerAId,
+      result: null,
+      pgn: '',
+      chessComUrl: '',
+      playedAt: null,
+      whiteEloDelta: 0,
+      blackEloDelta: 0,
+    });
+  }
+  return subGames;
+}
+
+/**
+ * TCTKY League Stage 1 Group Stage generator (Mục 1 & 2.1):
+ * - Supports 2 to 6 players in a single group (1-leg Berger Circle Method).
+ * - Odd player counts (3 or 5) receive a BYE (0 pts).
+ * - Randomization:
+ *    1) Seed order already randomly shuffled before calling.
+ *    2) Order of rounds is randomly shuffled.
+ *    3) Order of pairings within each round is randomly shuffled.
+ *    4) Game 1 color of every match is randomly drawn 50/50.
+ */
+function generateTctkyLeagueMatches(tournament, shuffledSeededPlayers) {
+  const list = shuffledSeededPlayers.map((p) => ({
+    playerId: toId(p.player),
+    seed: p.seed,
+  }));
+
+  if (list.length % 2 !== 0) {
+    list.push(null); // Virtual BYE slot
+  }
+
+  const n = list.length;
+  const groupRoundsCount = n - 1;
+  const half = n / 2;
+
+  const rotating = list.slice(1);
+  const fixed = list[0];
+  const rawRounds = [];
+
+  for (let r = 0; r < groupRoundsCount; r += 1) {
+    const roundArr = [fixed, ...rotating];
+    const pairsInRound = [];
+
+    for (let i = 0; i < half; i += 1) {
+      const p1 = roundArr[i];
+      const p2 = roundArr[n - 1 - i];
+      pairsInRound.push([p1, p2]);
+    }
+
+    rawRounds.push(shuffleArray(pairsInRound));
+
+    const last = rotating.pop();
+    rotating.unshift(last);
+  }
+
+  // Shuffle order of rounds randomly (Mục 2.1.2)
+  const shuffledRounds = shuffleArray(rawRounds);
+  const matchDocs = [];
+
+  shuffledRounds.forEach((pairs, roundIdx) => {
+    const roundNumber = roundIdx + 1;
+    pairs.forEach(([p1, p2], matchIdx) => {
+      if (!p1 || !p2) {
+        const active = p1 || p2;
+        matchDocs.push({
+          tournamentId: tournament._id,
+          round: roundNumber,
+          leg: 1,
+          matchOrder: matchIdx,
+          stage: 'group',
+          roundName: `Round ${roundNumber}`,
+          playerA: active.playerId,
+          playerB: null,
+          playerASeed: active.seed,
+          playerBSeed: null,
+          isBye: true,
+          status: 'bye',
+          subGames: [],
+          scoreA: 0,
+          scoreB: 0,
+          winner: null,
+          isDraw: false,
+        });
+      } else {
+        matchDocs.push({
+          tournamentId: tournament._id,
+          round: roundNumber,
+          leg: 1,
+          matchOrder: matchIdx,
+          stage: 'group',
+          roundName: `Round ${roundNumber}`,
+          playerA: p1.playerId,
+          playerB: p2.playerId,
+          playerASeed: p1.seed,
+          playerBSeed: p2.seed,
+          isBye: false,
+          status: 'scheduled',
+          subGames: buildTctkySubGames(p1.playerId, p2.playerId),
+          scoreA: 0,
+          scoreB: 0,
+          winner: null,
+          isDraw: false,
+        });
+      }
+    });
+  });
+
+  return {
+    groupRoundsCount,
+    totalRounds: groupRoundsCount + 1, // Group rounds + Final stage
+    matches: matchDocs,
+  };
+}
+
+/**
+ * Enforces TCTKY League Mục 3.2:
+ * Each player plays Black 3 times (Games 1,3,5 or Games 2,4,6) and must pick each of
+ * Rapid (10+0), Blitz (3+0), and Bullet (1+0) exactly once. Once 2 of a Black player's
+ * 3 games are picked, the 3rd game (Game 5 or 6) is automatically locked to the remaining mode.
+ */
+function applyTctkyTimeControlChoice(match, subGame, rawChoice) {
+  if (subGame.isTiebreak) {
+    throw new Error('Cannot change Black time control choice on a tie-break game.');
+  }
+
+  const choice = String(rawChoice || '').trim().toLowerCase();
+  const blackId = toId(subGame.blackPlayer);
+  const blackGames = (match.subGames || [])
+    .filter((g) => !g.isTiebreak && toId(g.blackPlayer) === blackId)
+    .sort((a, b) => a.gameNumber - b.gameNumber);
+
+  const otherGames = blackGames.filter((g) => String(g._id) !== String(subGame._id));
+
+  if (!choice || choice === 'unselected') {
+    subGame.category = 'unselected';
+    subGame.stageName = '';
+    subGame.timeControl = '';
+    // If Game 5/6 was auto-filled earlier and has no result yet, clear it when fewer than 2 earlier games remain selected
+    const lastBlackGame = blackGames[blackGames.length - 1];
+    if (lastBlackGame && String(lastBlackGame._id) !== String(subGame._id) && !lastBlackGame.result) {
+      const earlierSelected = blackGames
+        .slice(0, -1)
+        .filter((g) => TCTKY_VALID_CHOICES.includes(g.category));
+      if (earlierSelected.length < 2) {
+        lastBlackGame.category = 'unselected';
+        lastBlackGame.stageName = '';
+        lastBlackGame.timeControl = '';
+      }
+    }
+    return;
+  }
+
+  if (!TCTKY_VALID_CHOICES.includes(choice)) {
+    throw new Error('TCTKY League time control must be Rapid (10+0), Blitz (3+0), or Bullet (1+0).');
+  }
+
+  const usedByOther = otherGames.find((g) => g.category === choice);
+  if (usedByOther) {
+    throw new Error(
+      `Time control "${TCTKY_TIME_CONTROLS[choice].stageName} (${TCTKY_TIME_CONTROLS[choice].timeControl})" was already chosen by Black in Game #${usedByOther.gameNumber}.`
+    );
+  }
+
+  const tcMeta = TCTKY_TIME_CONTROLS[choice];
+  subGame.category = tcMeta.category;
+  subGame.stageName = tcMeta.stageName;
+  subGame.timeControl = tcMeta.timeControl;
+
+  // Auto-determine the remaining 3rd Black game (Game 5 or Game 6) as soon as 2 distinct choices are made
+  const chosenSet = new Set(
+    blackGames.filter((g) => TCTKY_VALID_CHOICES.includes(g.category)).map((g) => g.category)
+  );
+  const unselectedList = blackGames.filter((g) => !TCTKY_VALID_CHOICES.includes(g.category));
+  if (chosenSet.size === 2 && unselectedList.length === 1) {
+    const remainingChoice = TCTKY_VALID_CHOICES.find((c) => !chosenSet.has(c));
+    if (remainingChoice) {
+      const remMeta = TCTKY_TIME_CONTROLS[remainingChoice];
+      unselectedList[0].category = remMeta.category;
+      unselectedList[0].stageName = remMeta.stageName;
+      unselectedList[0].timeControl = remMeta.timeControl;
+    }
+  }
+}
+
+/**
+ * Automatically creates, updates, or removes (if unplayed) the TCTKY League Final Match
+ * between Group Stage #1 and #2 once all Group Stage matches are completed.
+ */
+async function reconcileTctkyFinal(tournament) {
+  const populatedT = await tournament.populate('players.player');
+  const allMatches = await Match.find({ tournamentId: tournament._id }).sort({ round: 1, matchOrder: 1 });
+  const groupMatches = allMatches.filter((m) => m.stage !== 'final' && !m.isBye);
+  const existingFinal = allMatches.find((m) => m.stage === 'final');
+
+  const allGroupCompleted =
+    groupMatches.length > 0 && groupMatches.every((m) => m.status === 'completed');
+
+  if (!allGroupCompleted) {
+    // If a group match was un-completed and the Final hasn't started yet, remove pending Final cleanly
+    if (existingFinal) {
+      const finalHasPlayed = (existingFinal.subGames || []).some((sg) => sg.result !== null);
+      if (!finalHasPlayed) {
+        await Match.deleteOne({ _id: existingFinal._id });
+      }
+    }
+    const maxActiveGroupRound = Math.max(
+      1,
+      ...groupMatches
+        .filter((m) => m.status === 'in_progress' || m.status === 'completed')
+        .map((m) => m.round)
+    );
+    if (tournament.currentRound !== maxActiveGroupRound) {
+      tournament.currentRound = maxActiveGroupRound;
+      await tournament.save();
+    }
+    return;
+  }
+
+  // Group stage 100% completed -> compute Top 2 via exact 6-tier TCTKY rules
+  const standings = computeStandings(populatedT, allMatches);
+  const top1Id = standings[0]?.playerId;
+  const top2Id = standings[1]?.playerId;
+  if (!top1Id || !top2Id) return;
+
+  const finalRoundNum = tournament.totalRounds;
+
+  if (!existingFinal) {
+    await Match.create({
+      tournamentId: tournament._id,
+      round: finalRoundNum,
+      leg: 1,
+      matchOrder: 0,
+      stage: 'final',
+      roundName: 'Final',
+      playerA: top1Id,
+      playerB: top2Id,
+      playerASeed: 1,
+      playerBSeed: 2,
+      isBye: false,
+      status: 'scheduled',
+      subGames: buildTctkySubGames(top1Id, top2Id),
+      scoreA: 0,
+      scoreB: 0,
+      winner: null,
+      isDraw: false,
+    });
+  } else {
+    const finalHasPlayed = (existingFinal.subGames || []).some((sg) => sg.result !== null);
+    const curA = toId(existingFinal.playerA);
+    const curB = toId(existingFinal.playerB);
+    const samePair =
+      (curA === top1Id && curB === top2Id) || (curA === top2Id && curB === top1Id);
+
+    if (!finalHasPlayed && !samePair) {
+      existingFinal.playerA = top1Id;
+      existingFinal.playerB = top2Id;
+      existingFinal.playerASeed = 1;
+      existingFinal.playerBSeed = 2;
+      existingFinal.status = 'scheduled';
+      existingFinal.subGames = buildTctkySubGames(top1Id, top2Id);
+      existingFinal.scoreA = 0;
+      existingFinal.scoreB = 0;
+      existingFinal.winner = null;
+      existingFinal.isDraw = false;
+      await existingFinal.save();
+    }
+  }
+
+  if (tournament.currentRound !== finalRoundNum) {
+    tournament.currentRound = finalRoundNum;
+    await tournament.save();
+  }
 }
 
 /**
@@ -593,13 +908,121 @@ function generateKnockoutBracket(tournament, seededPlayers) {
 }
 
 /**
- * Recomputes a match's aggregate scores, status, winner/draw, and propagates Knockout bracket advancement.
+ * Recomputes a match's aggregate scores, status, winner/draw, early termination (TCTKY League),
+ * Final auto-creation (TCTKY League), and Knockout bracket advancement.
  */
 async function reconcileMatchAndBracket(match, tournament) {
   if (match.isBye) return match;
 
   const aId = toId(match.playerA);
   const bId = toId(match.playerB);
+
+  // =========================================================================
+  // TCTKY LEAGUE RECONCILIATION (Mục 3.3 Early Termination + Stage 2 Final)
+  // =========================================================================
+  if (tournament.format === 'tctky_league') {
+    const regularGames = (match.subGames || []).filter((sg) => !sg.isTiebreak);
+    const tiebreakGames = (match.subGames || []).filter((sg) => sg.isTiebreak);
+
+    let regScoreA = 0;
+    let regScoreB = 0;
+    let regFinished = 0;
+
+    for (const sg of regularGames) {
+      if (!sg.result) continue;
+      regFinished += 1;
+      const wId = toId(sg.whitePlayer);
+      const blId = toId(sg.blackPlayer);
+      if (sg.result === '1-0') {
+        if (wId === aId) regScoreA += 1;
+        else if (wId === bId) regScoreB += 1;
+      } else if (sg.result === '0-1') {
+        if (blId === aId) regScoreA += 1;
+        else if (blId === bId) regScoreB += 1;
+      } else if (sg.result === '0.5-0.5') {
+        regScoreA += 0.5;
+        regScoreB += 0.5;
+      }
+    }
+
+    // Early termination (Mục 3.3): reaching > 3 points (>= 3.5) wins immediately & cancels unplayed regulation games
+    const earlyWinnerId = regScoreA > 3 ? aId : regScoreB > 3 ? bId : null;
+    for (const sg of regularGames) {
+      sg.isCancelled = Boolean(earlyWinnerId && !sg.result);
+    }
+
+    // Add tie-break scores (only possible in Final when regulation ended 3 - 3)
+    let tbScoreA = 0;
+    let tbScoreB = 0;
+    let tbFinished = 0;
+    for (const sg of tiebreakGames) {
+      sg.isCancelled = false;
+      if (!sg.result) continue;
+      tbFinished += 1;
+      const wId = toId(sg.whitePlayer);
+      const blId = toId(sg.blackPlayer);
+      if (sg.result === '1-0') {
+        if (wId === aId) tbScoreA += 1;
+        else if (wId === bId) tbScoreB += 1;
+      } else if (sg.result === '0-1') {
+        if (blId === aId) tbScoreA += 1;
+        else if (blId === bId) tbScoreB += 1;
+      } else if (sg.result === '0.5-0.5') {
+        tbScoreA += 0.5;
+        tbScoreB += 0.5;
+      }
+    }
+
+    const totalScoreA = regScoreA + tbScoreA;
+    const totalScoreB = regScoreB + tbScoreB;
+    const totalFinished = regFinished + tbFinished;
+
+    match.scoreA = totalScoreA;
+    match.scoreB = totalScoreB;
+
+    if (!aId || !bId) {
+      match.status = 'pending';
+      match.winner = null;
+      match.isDraw = false;
+    } else if (earlyWinnerId) {
+      match.status = 'completed';
+      match.winner = earlyWinnerId;
+      match.isDraw = false;
+    } else if (totalFinished === 0) {
+      match.status = 'scheduled';
+      match.winner = null;
+      match.isDraw = false;
+    } else if (regFinished < regularGames.length) {
+      match.status = 'in_progress';
+      match.winner = null;
+      match.isDraw = false;
+    } else if (match.stage === 'final') {
+      // Final after 6 regulation games (tied 3-3) + any sudden-death tie-break games
+      const allTbPlayed = tbFinished === tiebreakGames.length;
+      if (allTbPlayed && totalScoreA !== totalScoreB) {
+        match.status = 'completed';
+        match.winner = totalScoreA > totalScoreB ? aId : bId;
+        match.isDraw = false;
+      } else {
+        match.status = 'in_progress';
+        match.winner = null;
+        match.isDraw = false;
+      }
+    } else {
+      // Group Stage after all 6 games finished (and neither > 3 => must be 3 - 3 Draw)
+      match.status = 'completed';
+      match.winner = totalScoreA > totalScoreB ? aId : totalScoreB > totalScoreA ? bId : null;
+      match.isDraw = totalScoreA === totalScoreB;
+    }
+
+    await match.save();
+
+    if (match.stage !== 'final') {
+      await reconcileTctkyFinal(tournament);
+    }
+
+    return match;
+  }
 
   let scoreA = 0;
   let scoreB = 0;
@@ -733,8 +1156,14 @@ async function propagateSlot(targetMatchId, slot, playerId, playerSeed, tourname
 }
 
 module.exports = {
+  TCTKY_TIME_CONTROLS,
+  shuffleArray,
   buildSubGames,
+  buildTctkySubGames,
   generateRoundRobinMatches,
+  generateTctkyLeagueMatches,
+  applyTctkyTimeControlChoice,
+  reconcileTctkyFinal,
   generateSwissRound1,
   generateSwissNextRound,
   generateKnockoutBracket,

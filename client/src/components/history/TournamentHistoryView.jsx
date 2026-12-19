@@ -22,6 +22,7 @@ import StandingsTable from '../tournament/StandingsTable';
 import BracketView from '../tournament/BracketView';
 import ScheduleView from '../tournament/ScheduleView';
 import MatchDetailModal from '../tournament/MatchDetailModal';
+import TctkyFinalCard from '../tournament/TctkyFinalCard';
 
 function PodiumStep({ entry, place, onOpenPlayerProfile }) {
   const { t } = useLanguage();
@@ -181,6 +182,13 @@ export default function TournamentHistoryView({ onOpenPgnViewer, onOpenPlayerPro
   const tournament = detail?.tournament;
   const standings = detail?.standings || [];
   const remainingCount = Math.max(0, standings.length - 3);
+  const isTctky = tournament?.format === 'tctky_league';
+  const tctkyFinalMatch = isTctky
+    ? (detail?.matches || []).find((m) => m.stage === 'final') || null
+    : null;
+  const archiveMatches = isTctky
+    ? (detail?.matches || []).filter((m) => m.stage !== 'final')
+    : detail?.matches || [];
   const activeMatch =
     activeMatchId && detail?.matches
       ? detail.matches.find((m) => m._id === activeMatchId) || null
@@ -333,6 +341,13 @@ export default function TournamentHistoryView({ onOpenPgnViewer, onOpenPlayerPro
                 </div>
 
                 {/* 2. FORMAT-ADAPTIVE SECTION DIRECTLY BELOW PODIUM */}
+                {isTctky && tctkyFinalMatch && (
+                  <TctkyFinalCard
+                    finalMatch={tctkyFinalMatch}
+                    onSelectMatch={(m) => setActiveMatchId(m._id)}
+                  />
+                )}
+
                 {tournament.format === 'knockout' ? (
                   <div className="space-y-3">
                     <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -402,7 +417,7 @@ export default function TournamentHistoryView({ onOpenPgnViewer, onOpenPlayerPro
                   </h3>
                   <ScheduleView
                     tournament={tournament}
-                    matches={detail.matches}
+                    matches={archiveMatches}
                     onSelectMatch={(m) => setActiveMatchId(m._id)}
                   />
                 </div>

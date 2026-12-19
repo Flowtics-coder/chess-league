@@ -10,24 +10,27 @@ function round2(n) {
 }
 
 /**
- * Computes standings with FIDE-compliant tie-breaks adapted to tournament format.
+ * Computes standings adapted to tournament format.
  *
- * Round Robin tie-break order:
- *  (1) Direct Encounter (DE)
- *  (2) Sonneborn-Berger (SB)
- *  (3) Total Game Points
- *  (4) Game Wins
- *  (5) Games Played with Black
+ * Round Robin (FIDE):
+ *  (1) Match Points -> (2) Direct Encounter (DE) -> (3) Sonneborn-Berger (SB)
+ *  -> (4) Total Game Points -> (5) Game Wins -> (6) Games Played with Black
  *
- * Swiss System tie-break order:
- *  (1) Direct Encounter (DE)
- *  (2) Buchholz Cut-1 (BH-C1)
- *  (3) Buchholz Total (BH)
- *  (4) Total Game Points
- *  (5) Game Wins
+ * Swiss System (FIDE):
+ *  (1) Match Points -> (2) Direct Encounter (DE) -> (3) Buchholz Cut-1 (BH-C1)
+ *  -> (4) Buchholz Total (BH) -> (5) Total Game Points -> (6) Game Wins
+ *
+ * TCTKY League (Group Stage only — Final excluded from Group Standings):
+ *  (1) Total Match Points (Win +1, Draw +0.5, Loss 0, BYE 0)
+ *  (2) Total Game Differential (HS Ván = sum of gamePointsFor - gamePointsAgainst)
+ *  (3) Total Color Differential (HS Trắng/Đen: 1-0 => 0/0; 0.5-0.5 => -0.5/+0.5; 0-1 => -1/+1)
+ *  (4) Direct Encounter (match points among tied players)
+ *  (5) Total Match Wins
+ *  (6) Alphabetical order of player name (A -> Z)
  */
 function computeStandings(tournament, matches) {
   const format = tournament.format;
+  const isTctky = format === 'tctky_league';
   const statsMap = new Map();
 
   for (const entry of tournament.players || []) {
@@ -44,6 +47,9 @@ function computeStandings(tournament, matches) {
       losses: 0,
       matchPoints: 0,
       gamePoints: 0,
+      gamePointsAgainst: 0,
+      gameDiff: 0,
+      colorDiff: 0,
       gameWins: 0,
       gameDraws: 0,
       gameLosses: 0,
@@ -70,12 +76,15 @@ function computeStandings(tournament, matches) {
   }
 
   for (const match of matches || []) {
+    // In TCTKY League, Group Stage standings strictly evaluate Group Stage matches only
+    if (isTctky && match.stage === 'final') continue;
+
     const aId = toId(match.playerA);
     const bId = toId(match.playerB);
 
-    // Handle sub-game statistics for all recorded sub-games
+    // Handle sub-game statistics for all valid played (non-cancelled) sub-games
     for (const sg of match.subGames || []) {
-      if (!sg.result) continue;
+      if (sg.isCancelled || !sg.result) continue;
       const wId = toId(sg.whitePlayer);
       const blId = toId(sg.blackPlayer);
       const wStat = statsMap.get(wId);
@@ -88,26 +97,37 @@ function computeStandings(tournament, matches) {
         if (wStat) {
           wStat.gamePoints += 1;
           wStat.gameWins += 1;
+          // Color Differential Table 1: White win => White 0, Black 0
         }
         if (bStat) {
+          bStat.gamePointsAgainst += 1;
           bStat.gameLosses += 1;
         }
       } else if (sg.result === '0-1') {
         if (bStat) {
           bStat.gamePoints += 1;
           bStat.gameWins += 1;
+          // Color Differential Table 1: Black win => White -1, Black +1
+          bStat.colorDiff += 1;
         }
         if (wStat) {
+          wStat.gamePointsAgainst += 1;
           wStat.gameLosses += 1;
+          wStat.colorDiff -= 1;
         }
       } else if (sg.result === '0.5-0.5') {
         if (wStat) {
           wStat.gamePoints += 0.5;
+          wStat.gamePointsAgainst += 0.5;
           wStat.gameDraws += 1;
+          // Color Differential Table 1: Draw => White -0.5, Black +0.5
+          wStat.colorDiff -= 0.5;
         }
         if (bStat) {
           bStat.gamePoints += 0.5;
+          bStat.gamePointsAgainst += 0.5;
           bStat.gameDraws += 1;
+          bStat.colorDiff += 0.5;
         }
       }
     }
@@ -122,6 +142,7 @@ function computeStandings(tournament, matches) {
         sA.byeCount += 1;
         sA._matchRecords.push({ opponentId: null, myMatchScore: 1, isBye: true });
       }
+      // In Round Robin & TCTKY League, BYE gives 0 points and does not count as a match played
       continue;
     }
 
@@ -162,14 +183,13 @@ function computeStandings(tournament, matches) {
     recordH2H(aId, bId, scoreA, scoreB);
   }
 
-  // Compute Sonneborn-Berger (SB), Buchholz (BH), and Buchholz Cut-1 (BH-C1)
+  // Compute Sonneborn-Berger (SB), Buchholz (BH), Buchholz Cut-1 (BH-C1), Game Diff & Color Diff
   for (const row of statsMap.values()) {
     let sb = 0;
     const oppScores = [];
 
     for (const rec of row._matchRecords) {
       if (rec.isBye) {
-        // Standard Swiss virtual opponent for BYE equals player's own matchPoints
         oppScores.push(row.matchPoints);
         continue;
       }
@@ -189,37 +209,123 @@ function computeStandings(tournament, matches) {
       row.buchholzCut1 = round2(bhTotal);
     }
     row.gamePoints = round2(row.gamePoints);
+    row.gamePointsAgainst = round2(row.gamePointsAgainst);
+    row.gameDiff = round2(row.gamePoints - row.gamePointsAgainst);
+    row.colorDiff = round2(row.colorDiff);
   }
 
   const allRows = Array.from(statsMap.values());
 
-  // Check if all pairs in a tied group have met each other
-  function computeDirectEncounterMap(group) {
+  // Direct Encounter helper: match points scored solely among players in `group`
+  function computeDirectEncounterMap(group, requireAllMet = true) {
     if (group.length < 2) return null;
     const ids = group.map((r) => r.playerId);
 
-    for (let i = 0; i < ids.length; i += 1) {
-      for (let j = i + 1; j < ids.length; j += 1) {
-        const scores = h2hMatchScores.get(`${ids[i]}:${ids[j]}`);
-        if (!scores || scores.length === 0) {
-          return null; // Not all players in the tied group have met
+    if (requireAllMet) {
+      for (let i = 0; i < ids.length; i += 1) {
+        for (let j = i + 1; j < ids.length; j += 1) {
+          const scores = h2hMatchScores.get(`${ids[i]}:${ids[j]}`);
+          if (!scores || scores.length === 0) {
+            return null;
+          }
         }
       }
     }
 
     const deMap = new Map();
+    let anyMet = false;
     for (const id of ids) {
       let sum = 0;
       for (const oppId of ids) {
         if (id === oppId) continue;
         const scores = h2hMatchScores.get(`${id}:${oppId}`) || [];
+        if (scores.length > 0) anyMet = true;
         for (const s of scores) sum += s;
       }
       deMap.set(id, round2(sum));
     }
-    return deMap;
+    return anyMet ? deMap : null;
   }
 
+  // =========================================================================
+  // TCTKY LEAGUE 6-TIER RANKING (Mục 5):
+  // 1. Match Points -> 2. Game Diff -> 3. Color Diff -> 4. Direct Encounter
+  // -> 5. Total Match Wins -> 6. Alphabetical Name (A -> Z)
+  // =========================================================================
+  if (isTctky) {
+    function sortTctkyTiedGroup(group) {
+      if (group.length <= 1) return group;
+
+      // Tier 4: Direct Encounter (match points earned in head-to-head among tied players)
+      const deMap = computeDirectEncounterMap(group, false);
+      if (deMap) {
+        const uniqueDe = new Set(Array.from(deMap.values()));
+        if (uniqueDe.size > 1) {
+          for (const r of group) {
+            r.directEncounter = deMap.get(r.playerId);
+          }
+          const buckets = new Map();
+          for (const r of group) {
+            const val = deMap.get(r.playerId);
+            if (!buckets.has(val)) buckets.set(val, []);
+            buckets.get(val).push(r);
+          }
+          const sortedDeKeys = Array.from(buckets.keys()).sort((a, b) => b - a);
+          const out = [];
+          for (const k of sortedDeKeys) {
+            const sub = buckets.get(k);
+            out.push(...(sub.length > 1 ? sortTctkyTiedGroup(sub) : sub));
+          }
+          return out;
+        }
+      }
+
+      // Tier 5: Total Match Wins DESC -> Tier 6: Alphabetical player name ASC
+      return [...group].sort((a, b) => {
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        return String(a.player?.name || '').localeCompare(String(b.player?.name || ''), 'vi');
+      });
+    }
+
+    // Group by Tier 1 (matchPoints), Tier 2 (gameDiff), Tier 3 (colorDiff)
+    const preSorted = [...allRows].sort((a, b) => {
+      if (b.matchPoints !== a.matchPoints) return b.matchPoints - a.matchPoints;
+      if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
+      if (b.colorDiff !== a.colorDiff) return b.colorDiff - a.colorDiff;
+      return 0;
+    });
+
+    const finalSorted = [];
+    let i = 0;
+    while (i < preSorted.length) {
+      let j = i + 1;
+      while (
+        j < preSorted.length &&
+        preSorted[j].matchPoints === preSorted[i].matchPoints &&
+        preSorted[j].gameDiff === preSorted[i].gameDiff &&
+        preSorted[j].colorDiff === preSorted[i].colorDiff
+      ) {
+        j += 1;
+      }
+      const chunk = preSorted.slice(i, j);
+      finalSorted.push(...sortTctkyTiedGroup(chunk));
+      i = j;
+    }
+
+    return finalSorted.map((row, idx) => {
+      const clean = { ...row, rank: idx + 1 };
+      delete clean._matchRecords;
+      clean.primaryTiebreakLabel = 'HS Ván';
+      clean.primaryTiebreakValue = clean.gameDiff;
+      clean.secondaryTiebreakLabel = 'HS Trắng/Đen';
+      clean.secondaryTiebreakValue = clean.colorDiff;
+      return clean;
+    });
+  }
+
+  // =========================================================================
+  // FIDE ROUND ROBIN & SWISS RANKING
+  // =========================================================================
   function secondaryComparator(a, b) {
     if (format === 'swiss') {
       if (b.buchholzCut1 !== a.buchholzCut1) return b.buchholzCut1 - a.buchholzCut1;
@@ -227,7 +333,6 @@ function computeStandings(tournament, matches) {
       if (b.gamePoints !== a.gamePoints) return b.gamePoints - a.gamePoints;
       if (b.gameWins !== a.gameWins) return b.gameWins - a.gameWins;
     } else {
-      // round_robin (and default)
       if (b.sonnebornBerger !== a.sonnebornBerger) return b.sonnebornBerger - a.sonnebornBerger;
       if (b.gamePoints !== a.gamePoints) return b.gamePoints - a.gamePoints;
       if (b.gameWins !== a.gameWins) return b.gameWins - a.gameWins;
@@ -243,15 +348,13 @@ function computeStandings(tournament, matches) {
   function sortTiedGroup(group) {
     if (group.length <= 1) return group;
 
-    const deMap = computeDirectEncounterMap(group);
+    const deMap = computeDirectEncounterMap(group, true);
     if (deMap) {
       const uniqueDeScores = new Set(Array.from(deMap.values()));
       if (uniqueDeScores.size > 1) {
-        // Record DE values on rows for UI visibility
         for (const r of group) {
           r.directEncounter = deMap.get(r.playerId);
         }
-        // Group by DE score descending and recursively sort sub-groups
         const buckets = new Map();
         for (const r of group) {
           const val = deMap.get(r.playerId);
@@ -265,7 +368,6 @@ function computeStandings(tournament, matches) {
           if (sub.length === 1) {
             result.push(sub[0]);
           } else {
-            // Re-run DE check on smaller sub-group, else fall through to secondary criteria
             result.push(...sortTiedGroup(sub));
           }
         }
@@ -276,7 +378,6 @@ function computeStandings(tournament, matches) {
     return [...group].sort(secondaryComparator);
   }
 
-  // Group all rows by matchPoints descending
   const mpBuckets = new Map();
   for (const r of allRows) {
     const mp = r.matchPoints;

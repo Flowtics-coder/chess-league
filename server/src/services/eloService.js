@@ -95,7 +95,7 @@ async function recalculateAllInternalElos() {
     }
 
     for (const sg of match.subGames || []) {
-      if (!sg.result || !VALID_RESULTS.has(sg.result)) {
+      if (sg.isCancelled || !sg.result || !VALID_RESULTS.has(sg.result)) {
         if (sg.whiteEloDelta !== 0 || sg.blackEloDelta !== 0) {
           sg.whiteEloDelta = 0;
           sg.blackEloDelta = 0;
