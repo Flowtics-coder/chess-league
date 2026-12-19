@@ -331,7 +331,7 @@ router.post('/', requireAdminPin, async (req, res, next) => {
       legs: format === 'round_robin' ? parsedLegs : 1,
       totalRounds: computedTotalRounds,
       currentRound: 1,
-      seedingBasis,
+      seedingBasis: format === 'tctky_league' ? 'random' : seedingBasis,
       players: seededPlayers,
       seriesConfig: validSeries,
       startDate: startDate ? new Date(startDate) : new Date(),

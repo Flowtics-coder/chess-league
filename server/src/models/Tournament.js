@@ -67,7 +67,7 @@ const tournamentSchema = new mongoose.Schema(
     },
     seedingBasis: {
       type: String,
-      enum: ['internalElo', 'rapid', 'blitz', 'bullet'],
+      enum: ['internalElo', 'rapid', 'blitz', 'bullet', 'random'],
       default: 'internalElo',
     },
     players: [
